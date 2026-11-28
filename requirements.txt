@@ -1,0 +1,9 @@
+aiogram>=3.4
+qrcode[pil]
+Pillow
+pypdf
+pymupdf
+python-pptx
+yt-dlp
+faster-whisper
+asyncpg
