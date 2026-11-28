@@ -11,6 +11,7 @@ rasm o'lchami, dumaloq video, stiker, GIF. Kunlik limit, premium, admin panel, 3
 | `DATABASE_URL` | Neon yoki Supabase bazasi havolasi (pastga qarang) | ha (aks holda premium ro'yxati yo'qoladi) |
 | `CARD_NUMBER` | to'lov kartasi raqami (16 xonali) | ha (premium sotish uchun) |
 | `CARD_HOLDER` | karta egasi ismi | yo'q |
+| `PROVIDER_TOKEN` | Click/Payme to'lov tokeni (bo'lsa premium **avtomatik** yoqiladi) | yo'q |
 | `ADMIN_USERNAME` | `u7bbek` (standart) | yo'q |
 | `ADMIN_ID` | admin raqamli ID (xavfsizroq) | yo'q |
 | `CHANNEL` | `@duelum` (standart) | yo'q |
@@ -48,3 +49,40 @@ ffmpeg o'rnatilgan bo'lishi kerak. `DATABASE_URL` berilmasa `bot.db` (SQLite) fa
 - Bot 20 MB gacha fayl qabul qiladi, 50 MB gacha yuboradi.
 - PDF → PPTX: har sahifa rasm sifatida qo'yiladi, ko'pi bilan 40 sahifa.
 - Link → video: YouTube/Instagram qoidalari va mualliflik huquqiga rioya qiling; `pip install -U yt-dlp` qilib turing.
+
+## Avtomatik to'lov (Click/Payme)
+`PROVIDER_TOKEN` kiritilsa, tarif tanlanganda bot Telegram to'lov oynasini ochadi; to'lov o'tishi bilan
+premium **avtomatik** yoqiladi (admin tasdiqlashi shart emas, karta raqami ko'rinmaydi). Token yo'q bo'lsa,
+chek yuborish va admin tasdiqlash usuli ishlaydi.
+Token olish: avval Click yoki Payme'da sotuvchi (merchant) akkaunt oching → BotFather → `/mybots` → botni tanlang →
+Payments → Click/Payme → ulang → berilgan token'ni Render'da `PROVIDER_TOKEN` ga qo'ying.
+
+## Menyu (ekrandagi tugmalar)
+Pastdagi menyuda: 💎 Premium, 👤 Profil, 🆘 Adminga murojaat (+ admin uchun 🛠 Admin). Tilni o'zgartirish — Profil xabari tagidagi 🌐 tugma yoki /lang.
+Foydalanuvchi **fayl yoki matn yuborsa**, bot xabar ostida mos tugmalarni chiqaradi:
+- video → 🎞 GIF, 🎵 MP3, ⭕ Dumaloq video, 🎤 Matnga aylantirish
+- rasm → 📄 PDF, ➕ Yana rasm qo'shish, 📐 O'lcham, 🙂 Stiker (rasmga izoh qilib `360x600` yozilsa darrov o'lchamni o'zgartiradi)
+- PDF → 📊 PPTX, 📎 PDF birlashtirish
+- ovozli xabar/audio → 🎤 Matnga aylantirish, 🎵 MP3
+- link → ⬇️ Videoni yuklash, 🔳 QR kod; oddiy matn → 🔳 QR kod
+
+## Limitlar
+- Oddiy foydalanuvchi: kuniga `DAILY_LIMIT` (5) ta amal; GIF esa alohida, kuniga `GIF_DAILY` (1) ta. Premium va admin uchun cheksiz.
+
+## Tasdiqlanmagan to'lov eslatmasi
+Chek yuborilib, 15 daqiqa ichida tasdiqlanmasa, bot adminga ✅/❌ tugmalari bilan qayta eslatadi
+(har 15 daqiqada, 3 kungacha yoki hal qilinguncha).
+
+
+## Yangi imkoniyatlar
+- Video: GIF, MP3, dumaloq video, matnga aylantirish, 🎵 qo'shiq izlash, 🔇 ovozsiz, 🗜 kichraytirish, 🖼 kadr.
+- Rasm: PDF, bir nechta rasm → PDF, o'lcham, stiker, ⚫ oq-qora, 🗜 kichraytirish, 🔄 burish.
+- PDF: PPTX, birlashtirish, 🖼 rasmlarga, 📝 matn olish, ✂️ sahifa ajratish.
+- Ovozli xabar/audio: matnga aylantirish, 🎵 qo'shiq izlash, MP3.
+- Link yuborilsa video yuklanadi, tagida bot havolasi, ostida ⭕ Dumaloq video va 🎵 Qo'shiq izlash tugmalari chiqadi.
+- 🎵 Qo'shiq izlash: Deezer orqali qidiradi, raqam tanlansa 30 soniyalik rasmiy namuna + Deezer/YouTube/Spotify tugmalari. To'liq qo'shiq yuklab berilmaydi (mualliflik huquqi). Videodagi qo'shiqni aniqlash shazamio orqali (o'rnatilmasa o'chiq turadi).
+- Premium tugaganda bot foydalanuvchiga «Qayta olasizmi?» (Ha/Yo'q) deb yozadi; Ha → xarid oynasi.
+
+## Yuklama (ko'p foydalanuvchi)
+- `HEAVY_LIMIT` (2) — bir vaqtda nechta og'ir ish; `MAX_QUEUE` (20) — navbat chegarasi; `RUN_TIMEOUT` (240), `BG_TIMEOUT` (300) soniya.
+- Bepul Render (0.1 CPU) kuchsiz: ko'p odam bir vaqtda og'ir fayl yuborsa navbat bo'ladi. Ko'p foydalanuvchi bo'lsa pullik tarifga o'ting.

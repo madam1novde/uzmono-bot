@@ -9,6 +9,7 @@ Sozlamalar (muhit o'zgaruvchilari) README.md ichida.
 import asyncio
 import glob
 import html
+import json
 import logging
 import os
 import re
@@ -17,6 +18,8 @@ import sqlite3
 import tempfile
 import threading
 import time
+import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
@@ -30,14 +33,19 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
+    LabeledPrice,
     Message,
+    PreCheckoutQuery,
     ReplyKeyboardMarkup,
 )
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("bot")
 router = Router()
-HEAVY = asyncio.Semaphore(2)  # bir vaqtda ko'pi bilan 2 ta og'ir ish
+HEAVY = asyncio.Semaphore(int(os.getenv("HEAVY_LIMIT", "2")))  # bir vaqtda og'ir ishlar soni
+MAX_QUEUE = int(os.getenv("MAX_QUEUE", "20"))  # navbatda kutayotganlar chegarasi
+RUN_TIMEOUT = int(os.getenv("RUN_TIMEOUT", "240"))  # ffmpeg ishi uchun (soniya)
+BG_TIMEOUT = int(os.getenv("BG_TIMEOUT", "300"))  # yuklash/matnga aylantirish uchun (soniya)
 
 # ---------------------------------------------------------------- sozlamalar
 
@@ -46,8 +54,10 @@ CHANNEL = os.getenv("CHANNEL", "@duelum")  # majburiy obuna kanali
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "u7bbek").lstrip("@")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)  # xohlasangiz raqamli ID (xavfsizroq)
 DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "5"))  # oddiy foydalanuvchi uchun kuniga amal soni
+GIF_DAILY = int(os.getenv("GIF_DAILY", "1"))  # oddiy foydalanuvchi uchun kuniga GIF soni
 CARD_NUMBER = os.getenv("CARD_NUMBER", "").strip()
 CARD_HOLDER = os.getenv("CARD_HOLDER", "").strip()
+PROVIDER_TOKEN = os.getenv("PROVIDER_TOKEN", "").strip()  # Click/Payme tokeni: bo'lsa to'lov avtomatik
 MAX_SEND = 50 * 1024 * 1024  # Telegram bot yuborishi mumkin bo'lgan eng katta fayl
 TZ = timezone(timedelta(hours=5))  # Toshkent vaqti
 
@@ -150,14 +160,59 @@ L = {
         "pay_holder": "\nEgasi: {holder}",
         "pay_unavailable": "To'lov ma'lumotlari hali sozlanmagan. Iltimos, «🆘 Adminga murojaat» orqali admin bilan bog'laning.",
         "send_receipt": "🧾 Chekni (skrinshot yoki fayl) yuboring. Bekor qilish: «❌ Bekor qilish».",
-        "receipt_sent": "✅ Chek adminga yuborildi. Tekshirilgach premium yoqiladi va sizga xabar keladi.",
+        "receipt_sent": "✅ Chek adminga yuborildi. Odatda 1 soat ichida tekshirilib, premium akkauntingizga ulanadi va sizga xabar keladi.",
         "receipt_no_admin": "⚠️ Admin hozircha ulanmagan. Birozdan so'ng urinib ko'ring.",
-        "order_ok_user": "🎉 To'lov tasdiqlandi! Premium yoqildi: {until} gacha.",
+        "order_ok_user": "🎉 To'lov tasdiqlandi, premium qabul qilindi! Premium faol: {until} gacha.",
         "order_no_user": "❌ To'lovingiz tasdiqlanmadi. Savollar bo'lsa «🆘 Adminga murojaat» ni bosing.",
         "granted_user": "🎁 Sizga admin tomonidan premium berildi: {until} gacha. Rahmat!",
         "contact_sent": "✅ Adminga xabar yuborildi. Tez orada siz bilan bog'lanadi.",
         "contact_wait": "⏳ Iltimos, biroz kuting. Yana murojaat qilish uchun {sec} soniya kuting.",
         "contact_fail": "⚠️ Admin hozircha ulanmagan. Keyinroq urinib ko'ring.",
+        "inv_title": "Premium — {plan}",
+        "inv_desc": "Cheksiz foydalanish: {plan}",
+        "a_gif": "🎞 GIF",
+        "a_mp3": "🎵 MP3",
+        "a_circle": "⭕ Dumaloq video",
+        "a_stt": "🎤 Matnga aylantirish",
+        "a_pdf": "📄 PDF qilish",
+        "a_addimg": "➕ Yana rasm qo'shish",
+        "a_resize": "📐 O'lchamini o'zgartirish",
+        "a_sticker": "🙂 Stiker",
+        "a_pptx": "📊 PPTX qilish",
+        "a_merge": "📎 PDF birlashtirish",
+        "a_dl": "⬇️ Videoni yuklash",
+        "a_qr": "🔳 QR kod",
+        "pick": "Bu bilan nima qilay? 👇",
+        "expired": "Bu fayl eskirgan. Iltimos, qaytadan yuboring.",
+        "gif_limit": "⛔ GIF yasash kuniga {n} marta bepul. Ertaga qayta urinib ko'ring yoki 💎 Premium oling.",
+        "hint": "\n\n📎 Menga video, rasm, PDF, ovozli xabar yoki link yuboring, nima qilish mumkinligini tugmalar bilan ko'rsataman.",
+        "a_mute": "🔇 Ovozsiz",
+        "a_compress": "🗜 Kichraytirish",
+        "a_frame": "🖼 Kadr",
+        "a_song": "🎵 Qo'shiq izlash",
+        "a_gray": "⚫ Oq-qora",
+        "a_imgcomp": "🗜 Kichraytirish",
+        "a_rotate": "🔄 90° burish",
+        "a_pdfimg": "🖼 Rasmlarga",
+        "a_pdftxt": "📝 Matn olish",
+        "a_split": "✂️ Sahifa ajratish",
+        "split_ask": "✂️ PDF {n} sahifadan iborat. Kerakli sahifalarni yozing, masalan: 1-3 yoki 2,5,7",
+        "bad_pages": "⚠️ Noto'g'ri. 1 dan {n} gacha sahifa kiriting, masalan: 1-3 yoki 2,5,7",
+        "no_text": "⚠️ Bu PDFda matn topilmadi (skaner qilingan rasm bo'lishi mumkin).",
+        "pdf_pages_cut": "ℹ️ Faqat birinchi {n} ta sahifa rasmga aylantirildi.",
+        "song_found": "🎵 Aniqlandi: {name}\n\nQuyidan variantni tanlang:\n{lines}",
+        "song_results": "🔎 «{q}» bo'yicha natijalar:\n\n{lines}\n\nRaqamni bosing 👇",
+        "song_none": "😕 Qo'shiq topilmadi. Nomini aniqroq yozib ko'ring.",
+        "song_unavailable": "⚠️ Qo'shiq xizmati hozir javob bermayapti. Birozdan keyin urinib ko'ring.",
+        "song_caption": "🎵 {title}\n👤 {artist}\n💿 {album}\n\n⏱ Bu 30 soniyalik rasmiy namuna. To'liq qo'shiqni quyidagi tugmalar orqali tinglang.",
+        "song_nopreview": "\n\nℹ️ Namuna mavjud emas, to'liq qo'shiqni quyidagi tugmalar orqali tinglang.",
+        "busy": "⏳ Oldingi vazifangiz hali tugamadi, biroz kuting.",
+        "server_busy": "⏳ Hozir bot band (juda ko'p so'rov). 1-2 daqiqadan keyin qayta urinib ko'ring.",
+        "exp_msg": "⌛ Premium muddatingiz tugadi.\n\nQayta olasizmi?",
+        "btn_yes": "✅ Ha",
+        "btn_no": "❌ Yo'q",
+        "renew_no": "👌 Mayli! Bepul imkoniyatlardan foydalanishda davom etishingiz mumkin.",
+        "shz_off": "ℹ️ Videodagi qo'shiqni aniqlash hozir o'chiq. Qo'shiq nomini yozib yuboring — topib beraman.",
     },
     "ru": {
         "b_qr": "🔳 QR-код",
@@ -248,14 +303,59 @@ L = {
         "pay_holder": "\nВладелец: {holder}",
         "pay_unavailable": "Данные для оплаты пока не настроены. Свяжитесь с админом через «🆘 Связь с админом».",
         "send_receipt": "🧾 Отправьте чек (скриншот или файл). Отмена: «❌ Отмена».",
-        "receipt_sent": "✅ Чек отправлен админу. После проверки премиум включится, и вы получите сообщение.",
+        "receipt_sent": "✅ Чек отправлен админу. Обычно в течение 1 часа он проверяется, премиум подключается к вашему аккаунту, и вы получаете сообщение.",
         "receipt_no_admin": "⚠️ Админ пока не подключён. Попробуйте позже.",
-        "order_ok_user": "🎉 Оплата подтверждена! Премиум включён до {until}.",
+        "order_ok_user": "🎉 Оплата подтверждена, премиум принят! Премиум активен до {until}.",
         "order_no_user": "❌ Оплата не подтверждена. Если есть вопросы, нажмите «🆘 Связь с админом».",
         "granted_user": "🎁 Админ выдал вам премиум до {until}. Спасибо!",
         "contact_sent": "✅ Сообщение отправлено админу. Он скоро свяжется с вами.",
         "contact_wait": "⏳ Подождите немного. Следующее обращение через {sec} сек.",
         "contact_fail": "⚠️ Админ пока не подключён. Попробуйте позже.",
+        "inv_title": "Премиум — {plan}",
+        "inv_desc": "Безлимитное использование: {plan}",
+        "a_gif": "🎞 GIF",
+        "a_mp3": "🎵 MP3",
+        "a_circle": "⭕ Круглое видео",
+        "a_stt": "🎤 В текст",
+        "a_pdf": "📄 В PDF",
+        "a_addimg": "➕ Добавить фото",
+        "a_resize": "📐 Изменить размер",
+        "a_sticker": "🙂 Стикер",
+        "a_pptx": "📊 В PPTX",
+        "a_merge": "📎 Объединить PDF",
+        "a_dl": "⬇️ Скачать видео",
+        "a_qr": "🔳 QR-код",
+        "pick": "Что сделать с этим? 👇",
+        "expired": "Этот файл устарел. Отправьте его заново.",
+        "gif_limit": "⛔ GIF можно делать бесплатно {n} раз в день. Попробуйте завтра или получите 💎 Премиум.",
+        "hint": "\n\n📎 Отправьте мне видео, фото, PDF, голосовое сообщение или ссылку — кнопками покажу, что можно сделать.",
+        "a_mute": "🔇 Без звука",
+        "a_compress": "🗜 Сжать",
+        "a_frame": "🖼 Кадр",
+        "a_song": "🎵 Поиск песни",
+        "a_gray": "⚫ Чёрно-белое",
+        "a_imgcomp": "🗜 Сжать",
+        "a_rotate": "🔄 Повернуть 90°",
+        "a_pdfimg": "🖼 В картинки",
+        "a_pdftxt": "📝 Извлечь текст",
+        "a_split": "✂️ Вырезать страницы",
+        "split_ask": "✂️ В PDF {n} стр. Напишите нужные страницы, например: 1-3 или 2,5,7",
+        "bad_pages": "⚠️ Неверно. Введите страницы от 1 до {n}, например: 1-3 или 2,5,7",
+        "no_text": "⚠️ В этом PDF не найден текст (возможно, это скан).",
+        "pdf_pages_cut": "ℹ️ В картинки преобразованы только первые {n} стр.",
+        "song_found": "🎵 Распознано: {name}\n\nВыберите вариант:\n{lines}",
+        "song_results": "🔎 Результаты по «{q}»:\n\n{lines}\n\nНажмите номер 👇",
+        "song_none": "😕 Песня не найдена. Попробуйте написать название точнее.",
+        "song_unavailable": "⚠️ Сервис песен сейчас не отвечает. Попробуйте чуть позже.",
+        "song_caption": "🎵 {title}\n👤 {artist}\n💿 {album}\n\n⏱ Это официальный 30-секундный фрагмент. Полную песню слушайте по кнопкам ниже.",
+        "song_nopreview": "\n\nℹ️ Фрагмента нет, слушайте полную песню по кнопкам ниже.",
+        "busy": "⏳ Предыдущая задача ещё не завершена, подождите.",
+        "server_busy": "⏳ Бот сейчас перегружен. Попробуйте через 1–2 минуты.",
+        "exp_msg": "⌛ Срок вашего Premium закончился.\n\nПродлить?",
+        "btn_yes": "✅ Да",
+        "btn_no": "❌ Нет",
+        "renew_no": "👌 Хорошо! Вы можете продолжать пользоваться бесплатными возможностями.",
+        "shz_off": "ℹ️ Распознавание песни из видео сейчас отключено. Напишите название песни — я найду.",
     },
     "en": {
         "b_qr": "🔳 QR code",
@@ -346,14 +446,59 @@ L = {
         "pay_holder": "\nCardholder: {holder}",
         "pay_unavailable": "Payment details are not set up yet. Please contact the admin via «🆘 Contact admin».",
         "send_receipt": "🧾 Send the receipt (screenshot or file). To cancel: «❌ Cancel».",
-        "receipt_sent": "✅ Receipt sent to the admin. Premium will be enabled after review and you'll get a message.",
+        "receipt_sent": "✅ Receipt sent to the admin. It is usually reviewed within 1 hour, then Premium is enabled on your account and you get a message.",
         "receipt_no_admin": "⚠️ The admin is not connected yet. Try again later.",
-        "order_ok_user": "🎉 Payment confirmed! Premium is active until {until}.",
+        "order_ok_user": "🎉 Payment confirmed, Premium accepted! Premium is active until {until}.",
         "order_no_user": "❌ Your payment was not confirmed. If you have questions, press «🆘 Contact admin».",
         "granted_user": "🎁 The admin gave you Premium until {until}. Thank you!",
         "contact_sent": "✅ Message sent to the admin. They will contact you soon.",
         "contact_wait": "⏳ Please wait. You can contact the admin again in {sec} s.",
         "contact_fail": "⚠️ The admin is not connected yet. Try again later.",
+        "inv_title": "Premium — {plan}",
+        "inv_desc": "Unlimited use: {plan}",
+        "a_gif": "🎞 GIF",
+        "a_mp3": "🎵 MP3",
+        "a_circle": "⭕ Round video",
+        "a_stt": "🎤 To text",
+        "a_pdf": "📄 To PDF",
+        "a_addimg": "➕ Add more images",
+        "a_resize": "📐 Resize",
+        "a_sticker": "🙂 Sticker",
+        "a_pptx": "📊 To PPTX",
+        "a_merge": "📎 Merge PDFs",
+        "a_dl": "⬇️ Download video",
+        "a_qr": "🔳 QR code",
+        "pick": "What should I do with this? 👇",
+        "expired": "This file has expired. Please send it again.",
+        "gif_limit": "⛔ GIF creation is free {n} time(s) per day. Try again tomorrow or get 💎 Premium.",
+        "hint": "\n\n📎 Send me a video, image, PDF, voice message or link and I'll show what I can do with buttons.",
+        "a_mute": "🔇 Mute",
+        "a_compress": "🗜 Compress",
+        "a_frame": "🖼 Frame",
+        "a_song": "🎵 Find song",
+        "a_gray": "⚫ Grayscale",
+        "a_imgcomp": "🗜 Compress",
+        "a_rotate": "🔄 Rotate 90°",
+        "a_pdfimg": "🖼 To images",
+        "a_pdftxt": "📝 Extract text",
+        "a_split": "✂️ Extract pages",
+        "split_ask": "✂️ This PDF has {n} pages. Send the pages you need, e.g. 1-3 or 2,5,7",
+        "bad_pages": "⚠️ Invalid. Enter pages from 1 to {n}, e.g. 1-3 or 2,5,7",
+        "no_text": "⚠️ No text found in this PDF (it may be a scan).",
+        "pdf_pages_cut": "ℹ️ Only the first {n} pages were converted to images.",
+        "song_found": "🎵 Identified: {name}\n\nPick a version:\n{lines}",
+        "song_results": "🔎 Results for “{q}”:\n\n{lines}\n\nTap a number 👇",
+        "song_none": "😕 Song not found. Try typing the name more precisely.",
+        "song_unavailable": "⚠️ The song service is not responding right now. Try again shortly.",
+        "song_caption": "🎵 {title}\n👤 {artist}\n💿 {album}\n\n⏱ This is the official 30-second preview. Listen to the full song with the buttons below.",
+        "song_nopreview": "\n\nℹ️ No preview available, listen to the full song with the buttons below.",
+        "busy": "⏳ Your previous task is still running, please wait.",
+        "server_busy": "⏳ The bot is very busy right now. Please try again in a minute or two.",
+        "exp_msg": "⌛ Your Premium has expired.\n\nWould you like to renew?",
+        "btn_yes": "✅ Yes",
+        "btn_no": "❌ No",
+        "renew_no": "👌 No problem! You can keep using the free features.",
+        "shz_off": "ℹ️ Identifying songs from video is turned off right now. Send the song name and I'll find it.",
     },
 }
 
@@ -390,6 +535,9 @@ SCHEMA = [
     "PRIMARY KEY (user_id, day))",
     "CREATE TABLE IF NOT EXISTS orders (id BIGINT PRIMARY KEY, user_id BIGINT, plan TEXT, amount INTEGER, "
     "status TEXT, created BIGINT)",
+    "CREATE TABLE IF NOT EXISTS payments (charge_id TEXT PRIMARY KEY, user_id BIGINT, plan TEXT, "
+    "amount INTEGER, created BIGINT)",
+    "CREATE TABLE IF NOT EXISTS expiry_notified (user_id BIGINT, until BIGINT, PRIMARY KEY (user_id, until))",
 ]
 
 
@@ -572,13 +720,12 @@ async def consume(user: dict, admin: bool) -> None:
 
 
 def kb_main(lang: str, admin: bool) -> ReplyKeyboardMarkup:
-    labels = [t(lang, "b_" + k) for k in MODE_KEYS]
-    rows = [[KeyboardButton(text=x) for x in labels[i:i + 2]] for i in range(0, len(labels), 2)]
-    rows.append([KeyboardButton(text=t(lang, "b_premium")), KeyboardButton(text=t(lang, "b_profile"))])
-    rows.append([KeyboardButton(text=t(lang, "b_lang")), KeyboardButton(text=t(lang, "b_contact"))])
+    rows = [
+        [KeyboardButton(text=t(lang, "b_premium")), KeyboardButton(text=t(lang, "b_profile"))],
+        [KeyboardButton(text=t(lang, "b_contact"))],
+    ]
     if admin:
         rows.append([KeyboardButton(text=t(lang, "b_admin"))])
-    rows.append([KeyboardButton(text=t(lang, "b_done")), KeyboardButton(text=t(lang, "b_cancel"))])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
 
@@ -661,6 +808,7 @@ def new_state(uid: int, mode: str) -> dict:
         "dir": Path(tempfile.mkdtemp(prefix=f"bot{uid}_")),
         "files": [],
         "img": None,
+        "t": time.time(),
     }
     return state[uid]
 
@@ -668,13 +816,28 @@ def new_state(uid: int, mode: str) -> dict:
 # ---------------------------------------------------------------- fayl yordamchilari
 
 
-async def run(*args) -> None:
+async def run(*args, timeout: int | None = None) -> None:
     proc = await asyncio.create_subprocess_exec(
         *map(str, args), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
-    _, err = await proc.communicate()
+    try:
+        _, err = await asyncio.wait_for(proc.communicate(), timeout or RUN_TIMEOUT)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        raise RuntimeError("Vaqt tugadi: fayl juda katta yoki murakkab.")
     if proc.returncode:
         raise RuntimeError(err.decode(errors="ignore")[-400:])
+
+
+async def bg(fn, *a, timeout: int | None = None):
+    """Og'ir sinxron ishni alohida oqimda, vaqt chegarasi bilan bajaradi."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(fn, *a), timeout or BG_TIMEOUT)
+    except asyncio.TimeoutError:
+        raise RuntimeError("Vaqt tugadi: fayl juda katta yoki murakkab.")
 
 
 async def save_incoming(bot: Bot, m: Message, dest: Path, prefix: str = "") -> Path | None:
@@ -718,16 +881,18 @@ def make_qr(text: str, out: Path) -> None:
 
 
 _whisper = None
+_whisper_lock = threading.Lock()
 
 
 def transcribe(path: Path) -> str:
     global _whisper
     from faster_whisper import WhisperModel
 
-    if _whisper is None:
-        _whisper = WhisperModel(os.getenv("WHISPER_MODEL", "small"), device="cpu", compute_type="int8")
-    segments, _ = _whisper.transcribe(str(path), language=os.getenv("WHISPER_LANG") or None, vad_filter=True)
-    return " ".join(s.text.strip() for s in segments).strip()
+    with _whisper_lock:
+        if _whisper is None:
+            _whisper = WhisperModel(os.getenv("WHISPER_MODEL", "small"), device="cpu", compute_type="int8")
+        segments, _ = _whisper.transcribe(str(path), language=os.getenv("WHISPER_LANG") or None, vad_filter=True)
+        return " ".join(s.text.strip() for s in segments).strip()
 
 
 def ytdl(url: str, out_dir: Path) -> Path:
@@ -864,6 +1029,10 @@ class Gate(BaseMiddleware):
         data["lang"] = user["lang"] or "uz"
         data["is_admin"] = admin
 
+        # To'lov xabari hech qachon bloklanmasin (obuna/til tekshiruvisiz o'tadi)
+        if is_msg and event.successful_payment:
+            return await handler(event, data)
+
         if not user["lang"]:  # til tanlanmagan: avval til
             if is_msg:
                 await event.answer(t("uz", "choose_lang"), reply_markup=lang_kb())
@@ -891,7 +1060,8 @@ router.callback_query.outer_middleware(Gate())
 async def send_welcome(m: Message, tg, lang: str, admin: bool) -> None:
     uname = f" (@{tg.username})" if tg.username else ""
     await m.answer(
-        t(lang, "welcome", name=tg.full_name, uname=uname, id=tg.id), reply_markup=kb_main(lang, admin)
+        t(lang, "welcome", name=tg.full_name, uname=uname, id=tg.id) + t(lang, "hint"),
+        reply_markup=kb_main(lang, admin),
     )
 
 
@@ -903,7 +1073,7 @@ async def start(m: Message, lang: str, is_admin: bool):
 
 @router.message(Command("help"))
 async def help_cmd(m: Message, lang: str, is_admin: bool):
-    await m.answer(t(lang, "help", limit=DAILY_LIMIT), reply_markup=kb_main(lang, is_admin))
+    await m.answer(t(lang, "help", limit=DAILY_LIMIT) + t(lang, "hint"), reply_markup=kb_main(lang, is_admin))
 
 
 @router.message(Command("lang"))
@@ -954,8 +1124,12 @@ async def profile(m: Message, user: dict, lang: str, is_admin: bool):
         usage = t(lang, "unlimited")
     else:
         usage = f"{await used_today(user['id'])}/{DAILY_LIMIT}"
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text=t(lang, "b_lang"), callback_data="chlang")]]
+    )
     await m.answer(
-        t(lang, "profile", id=user["id"], name=user["name"], status=status_text(lang, user, is_admin), usage=usage)
+        t(lang, "profile", id=user["id"], name=user["name"], status=status_text(lang, user, is_admin), usage=usage),
+        reply_markup=kb,
     )
 
 
@@ -988,10 +1162,21 @@ async def buy(c: CallbackQuery, lang: str):
         await c.answer()
         return
     await c.answer()
+    days, amount = PLANS[plan]
+    if PROVIDER_TOKEN:  # avtomatik to'lov (Click/Payme)
+        plan_name = t(lang, "plan_" + plan)
+        await c.message.answer_invoice(
+            title=t(lang, "inv_title", plan=plan_name),
+            description=t(lang, "inv_desc", plan=plan_name),
+            payload=plan,
+            provider_token=PROVIDER_TOKEN,
+            currency="UZS",
+            prices=[LabeledPrice(label=plan_name, amount=amount * 100)],  # tiyinda
+        )
+        return
     if not CARD_NUMBER:
         await c.message.answer(t(lang, "pay_unavailable"))
         return
-    days, amount = PLANS[plan]
     holder_line = t(lang, "pay_holder", holder=html.escape(CARD_HOLDER)) if CARD_HOLDER else ""
     pending_receipt[c.from_user.id] = plan
     await c.message.answer(
@@ -1006,6 +1191,44 @@ async def buy(c: CallbackQuery, lang: str):
         ),
         parse_mode="HTML",
     )
+
+
+@router.pre_checkout_query()
+async def pre_checkout(q: PreCheckoutQuery):
+    if q.invoice_payload in PLANS:
+        await q.answer(ok=True)
+    else:
+        await q.answer(ok=False, error_message="Tarif topilmadi / Plan not found")
+
+
+@router.message(F.successful_payment)
+async def paid(m: Message, bot: Bot, user: dict, lang: str):
+    sp = m.successful_payment
+    plan = sp.invoice_payload
+    try:
+        if await db.one("SELECT charge_id FROM payments WHERE charge_id=?", sp.telegram_payment_charge_id):
+            return  # allaqachon hisobga olingan
+        if plan not in PLANS:
+            raise ValueError(f"noma'lum tarif: {plan}")
+        await db.exec(
+            "INSERT INTO payments(charge_id, user_id, plan, amount, created) VALUES (?,?,?,?,?) "
+            "ON CONFLICT (charge_id) DO NOTHING",
+            sp.telegram_payment_charge_id, user["id"], plan, sp.total_amount // 100, now(),
+        )
+        until = await grant(user["id"], PLANS[plan][0])
+        await m.answer(t(lang, "order_ok_user", until=fmt_dt(until)))
+        await notify_admins(
+            bot,
+            f"💳 Avtomatik to'lov qabul qilindi\n👤 {ufmt(user)}\n🆔 {user['id']}\n"
+            f"💎 {L['uz']['plan_' + plan]} — {money(sp.total_amount // 100)} so'm\nTugash: {fmt_dt(until)}",
+        )
+    except Exception as e:
+        log.exception("to'lovni qayta ishlashda xatolik")
+        await notify_admins(
+            bot,
+            f"⚠️ To'lov o'tdi, lekin premium yoqilmadi! Qo'lda bering.\n🆔 {user['id']}\n"
+            f"Tarif: {plan}, summa: {sp.total_amount // 100}\nTo'lov ID: {sp.telegram_payment_charge_id}\nXato: {e}",
+        )
 
 
 async def handle_receipt(m: Message, user: dict, lang: str, plan: str) -> None:
@@ -1314,60 +1537,585 @@ async def noop(c: CallbackQuery):
     await c.answer()
 
 
-# ---------------------------------------------------------------- fayl vazifalari: menyu
+# ---------------------------------------------------------------- fayl vazifalari (ekrandagi tugmalar)
+
+items: dict[int, dict[int, dict]] = {}  # uid -> {message_id: fayl/matn ma'lumoti}
+
+IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+VID_EXT = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".3gp"}
+AUD_EXT = {".mp3", ".ogg", ".oga", ".wav", ".m4a", ".aac", ".flac", ".opus"}
+MAX_DOWNLOAD = 20 * 1024 * 1024  # Telegram bot qabul qila oladigan eng katta fayl
+KEEP_SECONDS = 20 * 60  # yuklangan videoni keyingi tugmalar uchun saqlash muddati
+
+# fayl turiga qarab ekranda chiqadigan tugmalar
+ACTIONS = {
+    "video": ["gif", "mp3", "circle", "stt", "song", "mute", "compress", "frame"],
+    "image": ["pdf", "addimg", "resize", "sticker", "gray", "imgcomp", "rotate"],
+    "pdf": ["pptx", "merge", "pdfimg", "pdftxt", "split"],
+    "audio": ["stt", "song", "mp3"],
+    "link": ["dl", "qr"],
+    "text": ["song", "qr"],
+}
+COLLECT_MODE = {"addimg": "img2pdf", "merge": "pdfmerge", "resize": "resize", "split": "split"}
 
 
-@router.message(F.text.in_(MODE_TEXTS))
-async def choose_mode(m: Message, lang: str, is_admin: bool):
-    key = LABELS[m.text][2:]
-    uid = m.from_user.id
-    clear_flows(uid)
-    new_state(uid, key)
-    await m.answer(t(lang, "p_" + key, done=t(lang, "b_done")), reply_markup=kb_main(lang, is_admin))
-
-
-@router.message(F.text.in_(TXT["b_cancel"]))
-async def cancel(m: Message, lang: str, is_admin: bool):
-    clear_flows(m.from_user.id)
-    await m.answer(t(lang, "cancelled"), reply_markup=kb_main(lang, is_admin))
-
-
-@router.message(F.text.in_(TXT["b_done"]))
-async def done(m: Message, user: dict, lang: str, is_admin: bool):
-    st = state.get(m.from_user.id)
-    if not st or st["mode"] not in ("img2pdf", "pdfmerge"):
-        await m.answer(t(lang, "no_collect"))
-        return
-    if not st["files"]:
-        await m.answer(t(lang, "no_files"))
-        return
-    if not await check_limit(m, user, lang, is_admin):
-        return
-    wait = await m.answer(t(lang, "wait"))
-    try:
-        if st["mode"] == "img2pdf":
-            out, fn = st["dir"] / "rasmlar.pdf", images_to_pdf
+def describe(m: Message) -> dict | None:
+    """Xabardagi fayl turini aniqlaydi."""
+    if m.photo:
+        o = m.photo[-1]
+        return {"kind": "image", "file_id": o.file_id, "ext": ".jpg", "size": o.file_size}
+    if m.video:
+        return {"kind": "video", "file_id": m.video.file_id, "ext": ".mp4", "size": m.video.file_size}
+    if m.video_note:
+        return {"kind": "video", "file_id": m.video_note.file_id, "ext": ".mp4", "size": m.video_note.file_size}
+    if m.animation:
+        return {"kind": "video", "file_id": m.animation.file_id, "ext": ".mp4", "size": m.animation.file_size}
+    if m.voice:
+        return {"kind": "audio", "file_id": m.voice.file_id, "ext": ".ogg", "size": m.voice.file_size}
+    if m.audio:
+        return {"kind": "audio", "file_id": m.audio.file_id, "ext": ".mp3", "size": m.audio.file_size}
+    if m.document:
+        d = m.document
+        ext = Path(d.file_name or "").suffix.lower()
+        mime = (d.mime_type or "").lower()
+        if ext == ".pdf" or mime == "application/pdf":
+            kind, e = "pdf", ".pdf"
+        elif mime.startswith("image/") or ext in IMG_EXT:
+            kind, e = "image", ext or ".jpg"
+        elif mime.startswith("video/") or ext in VID_EXT:
+            kind, e = "video", ext or ".mp4"
+        elif mime.startswith("audio/") or ext in AUD_EXT:
+            kind, e = "audio", ext or ".mp3"
         else:
-            out, fn = st["dir"] / "birlashgan.pdf", merge_pdfs
-        async with HEAVY:
-            await asyncio.to_thread(fn, st["files"], out)
-        await m.answer_document(FSInputFile(out))
-        await consume(user, is_admin)
-        for f in st["files"]:
-            f.unlink(missing_ok=True)
-        out.unlink(missing_ok=True)
-        st["files"] = []
-    except Exception as e:
-        log.exception("done xatolik")
-        await m.answer(t(lang, "err", e=str(e)[:300]))
+            return None
+        return {"kind": kind, "file_id": d.file_id, "ext": e, "size": d.file_size}
+    return None
+
+
+async def fetch(bot: Bot, item: dict, dest: Path, prefix: str = "") -> Path:
+    path = dest / f"{prefix}{uuid.uuid4().hex[:10]}{item['ext']}"
+    if item.get("path"):  # botning o'zi yuklagan video (serverda saqlangan)
+        src = Path(item["path"])
+        if not src.exists():
+            raise RuntimeError("expired_file")
+        await asyncio.to_thread(shutil.copy, src, path)
+        return path
+    await bot.download(item["file_id"], destination=path)
+    return path
+
+
+def remember(uid: int, mid: int, item: dict) -> None:
+    d = items.setdefault(uid, {})
+    d[mid] = item
+    while len(d) > 30:
+        d.pop(next(iter(d)))
+
+
+def action_kb(lang: str, kind: str, mid: int, acts: list[str] | None = None) -> InlineKeyboardMarkup:
+    btns = [
+        InlineKeyboardButton(text=t(lang, "a_" + a), callback_data=f"a:{a}:{mid}")
+        for a in (acts or ACTIONS[kind])
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=[btns[i:i + 2] for i in range(0, len(btns), 2)])
+
+
+def collect_kb(lang: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text=t(lang, "b_done"), callback_data="fin"),
+                InlineKeyboardButton(text=t(lang, "b_cancel"), callback_data="cx"),
+            ]
+        ]
+    )
+
+
+def prem_kb(lang: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text=t(lang, "limit_btn"), callback_data="showprem")]]
+    )
+
+
+# ---- GIF uchun alohida kunlik limit
+
+
+def gif_key() -> str:
+    return "gif:" + today_key()
+
+
+async def gif_allowed(target: Message, user: dict, lang: str, admin: bool) -> bool:
+    if unlimited(user, admin):
+        return True
+    row = await db.one("SELECT n FROM daily_use WHERE user_id=? AND day=?", user["id"], gif_key())
+    if (row["n"] if row else 0) >= GIF_DAILY:
+        await target.answer(t(lang, "gif_limit", n=GIF_DAILY), reply_markup=prem_kb(lang))
+        return False
+    return True
+
+
+async def consume_gif(user: dict, admin: bool) -> None:
+    if unlimited(user, admin):
+        return
+    await db.exec(
+        "INSERT INTO daily_use(user_id, day, n) VALUES (?,?,1) "
+        "ON CONFLICT (user_id, day) DO UPDATE SET n = daily_use.n + 1",
+        user["id"],
+        gif_key(),
+    )
+
+
+# ---- band bo'lish, navbat (ko'p odam bir vaqtda ishlatganda bot qotmasligi uchun)
+
+waiting = 0
+busy_users: set[int] = set()
+
+
+@asynccontextmanager
+async def heavy(target: Message, lang: str):
+    """Og'ir ish uchun joy oladi. Navbat juda uzun bo'lsa, yangi ishni rad etadi."""
+    global waiting
+    if waiting >= MAX_QUEUE:
+        await target.answer(t(lang, "server_busy"))
+        yield False
+        return
+    waiting += 1
+    try:
+        await HEAVY.acquire()
     finally:
-        await wait.delete()
+        waiting -= 1
+    try:
+        yield True
+    finally:
+        HEAVY.release()
 
 
-# ---------------------------------------------------------------- matn
+# ---- qo'shimcha ishchi funksiyalar (sinxron)
 
 
-async def do_resize(m: Message, st: dict, w: int, h: int, fmt: str | None, user: dict, lang: str, admin: bool) -> None:
+def img_gray(src: Path, out: Path) -> None:
+    from PIL import Image, ImageOps
+
+    ImageOps.exif_transpose(Image.open(src)).convert("L").save(out, "PNG")
+
+
+def img_compress(src: Path, out: Path) -> None:
+    from PIL import Image, ImageOps
+
+    im = ImageOps.exif_transpose(Image.open(src))
+    im.thumbnail((1600, 1600))
+    im.convert("RGB").save(out, "JPEG", quality=70, optimize=True)
+
+
+def img_rotate(src: Path, out: Path) -> None:
+    from PIL import Image, ImageOps
+
+    im = ImageOps.exif_transpose(Image.open(src))
+    im.rotate(-90, expand=True).convert("RGB").save(out, "JPEG", quality=92)
+
+
+def pdf_page_count(pdf: Path) -> int:
+    from pypdf import PdfReader
+
+    return len(PdfReader(str(pdf)).pages)
+
+
+def pdf_extract(pdf: Path, pages: list[int], out: Path) -> None:
+    from pypdf import PdfReader, PdfWriter
+
+    r = PdfReader(str(pdf))
+    w = PdfWriter()
+    for p in pages:
+        w.add_page(r.pages[p - 1])
+    with open(out, "wb") as fh:
+        w.write(fh)
+
+
+def pdf_to_images(pdf: Path, out_dir: Path, max_pages: int = 10) -> tuple[list[Path], int]:
+    import fitz  # pymupdf
+
+    doc = fitz.open(pdf)
+    total = len(doc)
+    paths = []
+    for i, page in enumerate(doc):
+        if i >= max_pages:
+            break
+        p = out_dir / f"sahifa_{i + 1}.png"
+        page.get_pixmap(dpi=110).save(p)
+        paths.append(p)
+    return paths, total
+
+
+def pdf_text(pdf: Path) -> str:
+    import fitz  # pymupdf
+
+    doc = fitz.open(pdf)
+    return "\n\n".join(page.get_text() for page in doc).strip()
+
+
+def parse_pages(text: str, n: int) -> list[int] | None:
+    """'1-3', '2,5,7' kabi yozuvni sahifalar ro'yxatiga aylantiradi."""
+    pages: list[int] = []
+    for part in re.split(r"[,\s;]+", text.strip()):
+        if not part:
+            continue
+        mt = re.fullmatch(r"(\d+)(?:[-–—](\d+))?", part)
+        if not mt:
+            return None
+        a = int(mt.group(1))
+        b = int(mt.group(2) or a)
+        if a < 1 or b < a or b > n:
+            return None
+        pages.extend(range(a, b + 1))
+    return pages[:300] or None
+
+
+# ---- qo'shiq izlash (Deezer: bepul qidiruv + 30 soniyalik rasmiy namuna; Shazam: aniqlash)
+
+_bot_username: str | None = None
+
+
+async def bot_username(bot: Bot) -> str:
+    global _bot_username
+    if not _bot_username:
+        _bot_username = (await bot.get_me()).username
+    return _bot_username
+
+
+async def http_json(url: str, params: dict | None = None, timeout: int = 10):
+    import aiohttp
+
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as s:
+        async with s.get(url, params=params) as r:
+            r.raise_for_status()
+            return await r.json(content_type=None)
+
+
+async def http_bytes(url: str, timeout: int = 20, limit: int = 8 * 1024 * 1024) -> bytes:
+    import aiohttp
+
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as s:
+        async with s.get(url) as r:
+            r.raise_for_status()
+            data = await r.content.read(limit)
+            return data
+
+
+async def deezer_search(q: str, limit: int = 8) -> list[dict]:
+    data = await http_json("https://api.deezer.com/search", {"q": q, "limit": limit})
+    out = []
+    for x in (data or {}).get("data", []):
+        out.append(
+            {
+                "id": x["id"],
+                "title": x.get("title", ""),
+                "artist": (x.get("artist") or {}).get("name", ""),
+                "duration": x.get("duration") or 0,
+            }
+        )
+    return out
+
+
+async def deezer_track(tid: str) -> dict | None:
+    data = await http_json(f"https://api.deezer.com/track/{int(tid)}")
+    if not data or data.get("error"):
+        return None
+    return {
+        "id": data["id"],
+        "title": data.get("title", ""),
+        "artist": (data.get("artist") or {}).get("name", ""),
+        "album": (data.get("album") or {}).get("title", ""),
+        "preview": data.get("preview"),
+        "link": data.get("link"),
+    }
+
+
+SHZ_PY = os.getenv("SHZ_PY", "/opt/shz/bin/python")
+SHZ_WORKER = Path(__file__).with_name("shz_worker.py")
+
+
+def shazam_available() -> bool:
+    return Path(SHZ_PY).exists() and SHZ_WORKER.exists()
+
+
+async def shazam_identify(src: Path, job: Path) -> dict | None:
+    """Tovushdan qo'shiqni aniqlaydi (alohida muhitdagi shazamio orqali)."""
+    if not shazam_available():
+        return None
+    sample = job / "sample.mp3"
+    try:
+        await run(
+            "ffmpeg", "-y", "-i", src, "-vn", "-t", "25", "-ac", "1", "-ar", "44100",
+            "-c:a", "libmp3lame", "-b:a", "128k", sample, timeout=90,
+        )
+        proc = await asyncio.create_subprocess_exec(
+            SHZ_PY, str(SHZ_WORKER), str(sample),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        out, _ = await asyncio.wait_for(proc.communicate(), 90)
+        data = json.loads(out.decode(errors="ignore").strip().splitlines()[-1])
+        return data if data.get("title") else None
+    except Exception as e:
+        log.warning("Shazam aniqlay olmadi: %s", e)
+        return None
+
+
+def fmt_dur(sec: int) -> str:
+    return f"{sec // 60}:{sec % 60:02d}"
+
+
+async def handle_song(target: Message, bot: Bot, item: dict, job: Path, lang: str) -> bool:
+    query = None
+    found = None
+    if item["kind"] == "text":
+        query = item["text"].strip()
+    else:
+        src = await fetch(bot, item, job)
+        found = await shazam_identify(src, job)
+        if found:
+            query = f"{found.get('artist') or ''} {found['title']}".strip()
+        elif item["kind"] == "audio":
+            # ovozli xabarda qo'shiq nomi aytilgan bo'lishi mumkin: matnga aylantirib izlaymiz
+            query = (await bg(transcribe, src)).strip() or None
+        elif not shazam_available():
+            await target.answer(t(lang, "shz_off"))
+            return False
+    if not query:
+        await target.answer(t(lang, "song_none"))
+        return False
+    try:
+        results = await deezer_search(query[:100])
+    except Exception:
+        log.exception("Deezer qidiruvi xatolik")
+        await target.answer(t(lang, "song_unavailable"))
+        return False
+    if not results:
+        await target.answer(t(lang, "song_none"))
+        return False
+    results = results[:8]
+    lines = "\n".join(
+        f"{i}. {r['title']} — {r['artist']}" + (f" ({fmt_dur(r['duration'])})" if r["duration"] else "")
+        for i, r in enumerate(results, 1)
+    )
+    btns = [InlineKeyboardButton(text=str(i), callback_data=f"sg:{r['id']}") for i, r in enumerate(results, 1)]
+    kb = InlineKeyboardMarkup(inline_keyboard=[btns[i:i + 4] for i in range(0, len(btns), 4)])
+    if found:
+        name = f"{found.get('artist') or ''} — {found['title']}".strip(" —")
+        head = t(lang, "song_found", name=name, lines=lines)
+    else:
+        head = t(lang, "song_results", q=query[:60], lines=lines)
+    await target.answer(head, reply_markup=kb)
+    return True
+
+
+@router.callback_query(F.data.startswith("sg:"))
+async def on_song_pick(c: CallbackQuery, lang: str):
+    await c.answer()
+    try:
+        tr = await deezer_track(c.data.split(":", 1)[1])
+    except Exception:
+        log.exception("Deezer track xatolik")
+        tr = None
+    if not tr:
+        await c.message.answer(t(lang, "song_unavailable"))
+        return
+    q = quote(f"{tr['artist']} {tr['title']}")
+    rows = []
+    if tr.get("link"):
+        rows.append([InlineKeyboardButton(text="🎧 Deezer", url=tr["link"])])
+    rows.append(
+        [
+            InlineKeyboardButton(text="▶️ YouTube", url=f"https://www.youtube.com/results?search_query={q}"),
+            InlineKeyboardButton(text="🟢 Spotify", url=f"https://open.spotify.com/search/{q}"),
+        ]
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=rows)
+    caption = t(lang, "song_caption", title=tr["title"], artist=tr["artist"], album=tr["album"] or "—")
+    if tr.get("preview"):
+        tmpdir = Path(tempfile.mkdtemp(prefix="song_"))
+        try:
+            data = await http_bytes(tr["preview"])
+            f = tmpdir / "preview.mp3"
+            f.write_bytes(data)
+            await c.message.answer_audio(
+                FSInputFile(f, filename=f"{tr['artist']} - {tr['title']} (30s).mp3"),
+                title=tr["title"],
+                performer=tr["artist"],
+                caption=caption,
+                reply_markup=kb,
+            )
+            return
+        except Exception:
+            log.exception("Namunani yuborib bo'lmadi")
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+    await c.message.answer(caption + t(lang, "song_nopreview"), reply_markup=kb)
+
+
+# ---- vazifalarning o'zi
+
+
+async def do_convert(act: str, src: Path, job: Path, target: Message, lang: str) -> bool:
+    if act == "mp3":
+        out = job / "audio.mp3"
+        await run("ffmpeg", "-y", "-i", src, "-vn", "-c:a", "libmp3lame", "-q:a", "2", out)
+        await target.answer_audio(FSInputFile(out, filename="audio.mp3"))
+        return True
+    if act == "stt":
+        text = await bg(transcribe, src)
+        if not text:
+            await target.answer(t(lang, "no_speech"))
+            return False
+        await send_long(target, text)
+        return True
+    if act == "pptx":
+        if src.suffix.lower() != ".pdf":
+            await target.answer(t(lang, "only_pdf"))
+            return False
+        out = job / "slayd.pptx"
+        await bg(pdf_to_pptx, src, out)
+        await target.answer_document(FSInputFile(out))
+        return True
+    if act == "circle":
+        out = job / "circle.mp4"
+        await run(
+            "ffmpeg", "-y", "-t", "60", "-i", src,
+            "-vf", "crop='min(iw,ih)':'min(iw,ih)',scale=384:384",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", out,
+        )
+        await target.answer_video_note(FSInputFile(out), length=384)
+        return True
+    if act == "sticker":
+        out = job / "sticker.webp"
+        await asyncio.to_thread(make_sticker, src, out)
+        await target.answer_sticker(FSInputFile(out))
+        return True
+    if act == "gif":
+        out = job / "anim.mp4"
+        await run(
+            "ffmpeg", "-y", "-t", "10", "-i", src, "-an",
+            "-vf", "fps=15,scale=480:-2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", out,
+        )
+        await target.answer_animation(FSInputFile(out))
+        return True
+    if act == "pdf":
+        out = job / "rasm.pdf"
+        await asyncio.to_thread(images_to_pdf, [src], out)
+        await target.answer_document(FSInputFile(out))
+        return True
+    if act == "mute":
+        out = job / "ovozsiz.mp4"
+        try:
+            await run("ffmpeg", "-y", "-i", src, "-an", "-c:v", "copy", "-movflags", "+faststart", out)
+        except RuntimeError:
+            await run(
+                "ffmpeg", "-y", "-i", src, "-an", "-c:v", "libx264", "-preset", "veryfast",
+                "-crf", "26", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out,
+            )
+        await target.answer_video(FSInputFile(out), supports_streaming=True)
+        return True
+    if act == "compress":
+        out = job / "kichik.mp4"
+        await run(
+            "ffmpeg", "-y", "-i", src, "-vf", "scale='min(854,iw)':-2",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", out,
+        )
+        if out.stat().st_size > MAX_SEND:
+            await target.answer(t(lang, "vid_big"))
+            return False
+        await target.answer_video(FSInputFile(out), supports_streaming=True)
+        return True
+    if act == "frame":
+        out = job / "kadr.jpg"
+        for ss in ("1", "0"):
+            try:
+                await run("ffmpeg", "-y", "-ss", ss, "-i", src, "-frames:v", "1", "-q:v", "2", out, timeout=60)
+            except RuntimeError:
+                continue
+            if out.exists() and out.stat().st_size > 0:
+                break
+        else:
+            raise RuntimeError("Kadr olib bo'lmadi")
+        await target.answer_photo(FSInputFile(out))
+        return True
+    if act == "gray":
+        out = job / "oq_qora.png"
+        await asyncio.to_thread(img_gray, src, out)
+        await target.answer_document(FSInputFile(out))
+        return True
+    if act == "imgcomp":
+        out = job / "kichik.jpg"
+        await asyncio.to_thread(img_compress, src, out)
+        await target.answer_document(FSInputFile(out))
+        return True
+    if act == "rotate":
+        out = job / "burilgan.jpg"
+        await asyncio.to_thread(img_rotate, src, out)
+        await target.answer_document(FSInputFile(out))
+        return True
+    if act == "pdfimg":
+        paths, total = await bg(pdf_to_images, src, job)
+        for p in paths:
+            await target.answer_document(FSInputFile(p))
+        if total > len(paths):
+            await target.answer(t(lang, "pdf_pages_cut", n=len(paths)))
+        return True
+    if act == "pdftxt":
+        text = await bg(pdf_text, src)
+        if not text:
+            await target.answer(t(lang, "no_text"))
+            return False
+        if len(text) <= 4000:
+            await target.answer(text)
+        else:
+            out = job / "matn.txt"
+            out.write_text(text, encoding="utf-8")
+            await target.answer_document(FSInputFile(out))
+        return True
+    return False
+
+
+async def do_qr(target: Message, text: str, job: Path) -> bool:
+    out = job / "qr.png"
+    await asyncio.to_thread(make_qr, text, out)
+    await target.answer_photo(FSInputFile(out))
+    return True
+
+
+async def do_dl(target: Message, bot: Bot, uid: int, text: str, job: Path, lang: str) -> bool:
+    mt = URL_RE.search(text)
+    if not mt:
+        await target.answer(t(lang, "bad_link"))
+        return False
+    path = await bg(ytdl, mt.group(0), job)
+    if path.stat().st_size > MAX_SEND:
+        await target.answer(t(lang, "vid_big"))
+        return False
+    # videoni keyingi tugmalar (dumaloq video, qo'shiq izlash) uchun vaqtincha saqlab qo'yamiz
+    keep = Path(tempfile.mkdtemp(prefix="keep_"))
+    kept = keep / f"video{path.suffix or '.mp4'}"
+    shutil.move(str(path), str(kept))
+    asyncio.get_running_loop().call_later(KEEP_SECONDS, shutil.rmtree, keep, True)
+    uname = await bot_username(bot)
+    caption = f'🤖 <a href="https://t.me/{uname}">{BOT_NAME}</a>'
+    sent = await target.answer_video(
+        FSInputFile(kept), supports_streaming=True, caption=caption, parse_mode="HTML"
+    )
+    remember(uid, sent.message_id, {"kind": "video", "path": str(kept), "ext": kept.suffix})
+    try:
+        await sent.edit_reply_markup(
+            reply_markup=action_kb(lang, "video", sent.message_id, acts=["circle", "song"])
+        )
+    except Exception:
+        log.warning("Tugmalarni qo'shib bo'lmadi")
+    return True
+
+
+async def do_resize(
+    m: Message, st: dict, w: int, h: int, fmt: str | None, user: dict, lang: str, admin: bool
+) -> None:
     if not (1 <= w <= 5000 and 1 <= h <= 5000):
         await m.answer(t(lang, "size_range"))
         return
@@ -1377,6 +2125,177 @@ async def do_resize(m: Message, st: dict, w: int, h: int, fmt: str | None, user:
     await m.answer_document(FSInputFile(out), caption=f"{w}x{h}")
     out.unlink(missing_ok=True)
     await consume(user, admin)
+
+
+async def finish_collect(target: Message, uid: int, user: dict, lang: str, admin: bool) -> None:
+    st = state.get(uid)
+    if not st or st["mode"] not in ("img2pdf", "pdfmerge"):
+        await target.answer(t(lang, "no_collect"))
+        return
+    if not st["files"]:
+        await target.answer(t(lang, "no_files"))
+        return
+    if not await check_limit(target, user, lang, admin):
+        return
+    wait = await target.answer(t(lang, "wait"))
+    try:
+        if st["mode"] == "img2pdf":
+            out, fn = st["dir"] / "rasmlar.pdf", images_to_pdf
+        else:
+            out, fn = st["dir"] / "birlashgan.pdf", merge_pdfs
+        async with heavy(target, lang) as slot:
+            if not slot:
+                return
+            await bg(fn, st["files"], out)
+        await target.answer_document(FSInputFile(out))
+        await consume(user, admin)
+        reset(uid)
+    except Exception as e:
+        log.exception("finish_collect xatolik")
+        await target.answer(friendly_error(lang, e))
+    finally:
+        try:
+            await wait.delete()
+        except Exception:
+            pass
+
+
+def friendly_error(lang: str, e: Exception) -> str:
+    msg = str(e)
+    if "expired_file" in msg:
+        return t(lang, "expired")
+    if "too big" in msg.lower():
+        msg = t(lang, "file_big")
+    return t(lang, "err", e=msg[:300])
+
+
+# ---- ekrandagi tugmalar (callback)
+
+
+@router.callback_query(F.data.startswith("a:"))
+async def on_action(c: CallbackQuery, bot: Bot, user: dict, lang: str, is_admin: bool):
+    try:
+        _, act, mid_s = c.data.split(":")
+        mid = int(mid_s)
+    except ValueError:
+        await c.answer()
+        return
+    uid = c.from_user.id
+    item = items.get(uid, {}).get(mid)
+    if not item:
+        await c.answer(t(lang, "expired"), show_alert=True)
+        return
+    await c.answer()
+    target = c.message
+
+    if uid in busy_users:
+        await target.answer(t(lang, "busy"))
+        return
+
+    # bir nechta fayl yig'iladigan yoki qo'shimcha ma'lumot (o'lcham, sahifalar) so'raladigan vazifalar
+    if act in COLLECT_MODE:
+        mode = COLLECT_MODE[act]
+        st = new_state(uid, mode)
+        try:
+            path = await fetch(bot, item, st["dir"], prefix="000_")
+            if mode == "split":
+                st["pages"] = await bg(pdf_page_count, path)
+        except Exception as e:
+            log.exception("fetch xatolik")
+            reset(uid)
+            await target.answer(friendly_error(lang, e))
+            return
+        if mode == "resize":
+            st["img"] = path
+            await target.answer(t(lang, "img_got"))
+        elif mode == "split":
+            st["img"] = path
+            await target.answer(t(lang, "split_ask", n=st["pages"]))
+        else:
+            st["files"].append(path)
+            await target.answer(t(lang, "got_n", n=1, done=t(lang, "b_done")), reply_markup=collect_kb(lang))
+        return
+
+    if not await check_limit(target, user, lang, is_admin):
+        return
+    if act == "gif" and not await gif_allowed(target, user, lang, is_admin):
+        return
+
+    busy_users.add(uid)
+    wait = await target.answer(t(lang, "wait_dl" if act == "dl" else "wait"))
+    job = Path(tempfile.mkdtemp(prefix=f"job{uid}_"))
+    try:
+        ok = False
+        if act == "qr" and item["kind"] in ("text", "link"):
+            ok = await do_qr(target, item["text"], job)
+        else:
+            async with heavy(target, lang) as slot:
+                if slot:
+                    if act == "dl":
+                        ok = await do_dl(target, bot, uid, item["text"], job, lang)
+                    elif act == "song":
+                        ok = await handle_song(target, bot, item, job, lang)
+                    else:
+                        src = await fetch(bot, item, job)
+                        ok = await do_convert(act, src, job, target, lang)
+        if ok:
+            await consume(user, is_admin)
+            if act == "gif":
+                await consume_gif(user, is_admin)
+    except Exception as e:
+        log.exception("on_action xatolik")
+        await target.answer(friendly_error(lang, e))
+    finally:
+        busy_users.discard(uid)
+        shutil.rmtree(job, ignore_errors=True)
+        try:
+            await wait.delete()
+        except Exception:
+            pass
+
+
+@router.callback_query(F.data == "fin")
+async def on_fin(c: CallbackQuery, user: dict, lang: str, is_admin: bool):
+    await c.answer()
+    try:
+        await c.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+    await finish_collect(c.message, c.from_user.id, user, lang, is_admin)
+
+
+@router.callback_query(F.data == "cx")
+async def on_cancel(c: CallbackQuery, lang: str, is_admin: bool):
+    clear_flows(c.from_user.id)
+    await c.answer()
+    try:
+        await c.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+    await c.message.answer(t(lang, "cancelled"), reply_markup=kb_main(lang, is_admin))
+
+
+@router.callback_query(F.data == "chlang")
+async def on_change_lang(c: CallbackQuery, lang: str):
+    await c.answer()
+    await c.message.answer(t(lang, "choose_lang"), reply_markup=lang_kb())
+
+
+@router.callback_query(F.data.startswith("rn:"))
+async def on_renew(c: CallbackQuery, user: dict, lang: str, is_admin: bool):
+    """Premium tugagach: «Qayta olasizmi?» → Ha / Yo'q."""
+    await c.answer()
+    try:
+        await c.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+    if c.data.endswith(":y"):
+        await show_premium(c.message, user, lang, is_admin)
+    else:
+        await c.message.answer(t(lang, "renew_no"), reply_markup=kb_main(lang, is_admin))
+
+
+# ---------------------------------------------------------------- matn
 
 
 @router.message(F.text & ~F.text.startswith("/"))
@@ -1390,56 +2309,35 @@ async def on_text(m: Message, bot: Bot, user: dict, lang: str, is_admin: bool):
         await m.answer(t(lang, "send_receipt"))
         return
     st = state.get(uid)
-    if not st:
-        await m.answer(t(lang, "choose_first"), reply_markup=kb_main(lang, is_admin))
-        return
-    mode = st["mode"]
     try:
-        if mode == "qr":
-            if not await check_limit(m, user, lang, is_admin):
-                return
-            out = st["dir"] / "qr.png"
-            await asyncio.to_thread(make_qr, m.text, out)
-            await m.answer_photo(FSInputFile(out))
-            out.unlink(missing_ok=True)
-            await consume(user, is_admin)
-
-        elif mode == "dl":
-            mt = URL_RE.search(m.text)
-            if not mt:
-                await m.answer(t(lang, "bad_link"))
-                return
-            if not await check_limit(m, user, lang, is_admin):
-                return
-            wait = await m.answer(t(lang, "wait_dl"))
-            job = Path(tempfile.mkdtemp(dir=st["dir"]))
-            try:
-                async with HEAVY:
-                    path = await asyncio.to_thread(ytdl, mt.group(0), job)
-                if path.stat().st_size > MAX_SEND:
-                    await m.answer(t(lang, "vid_big"))
-                else:
-                    await m.answer_video(FSInputFile(path), supports_streaming=True)
-                    await consume(user, is_admin)
-            finally:
-                shutil.rmtree(job, ignore_errors=True)
-                await wait.delete()
-
-        elif mode == "resize":
-            if not st["img"]:
-                await m.answer(t(lang, "send_img"))
-                return
+        if st and st["mode"] == "resize":
             mt = SIZE_RE.match(m.text)
-            if not mt:
-                await m.answer(t(lang, "bad_size"))
+            if mt:
+                await do_resize(m, st, int(mt.group(1)), int(mt.group(2)), mt.group(3), user, lang, is_admin)
                 return
-            await do_resize(m, st, int(mt.group(1)), int(mt.group(2)), mt.group(3), user, lang, is_admin)
-
-        else:
-            await m.answer(t(lang, "need_file"))
+            reset(uid)  # o'lcham emas: oddiy matn sifatida davom etamiz
+        elif st and st["mode"] == "split":
+            pages = parse_pages(m.text, st["pages"])
+            if not pages:
+                await m.answer(t(lang, "bad_pages", n=st["pages"]))
+                return
+            if not await check_limit(m, user, lang, is_admin):
+                return
+            out = st["dir"] / "sahifalar.pdf"
+            await bg(pdf_extract, st["img"], pages, out)
+            await m.answer_document(FSInputFile(out))
+            await consume(user, is_admin)
+            reset(uid)
+            return
+        elif st and st["mode"] in ("img2pdf", "pdfmerge"):
+            await m.answer(t(lang, "need_file"), reply_markup=collect_kb(lang))
+            return
+        kind = "link" if URL_RE.search(m.text) else "text"
+        remember(uid, m.message_id, {"kind": kind, "text": m.text})
+        await m.reply(t(lang, "pick"), reply_markup=action_kb(lang, kind, m.message_id))
     except Exception as e:
         log.exception("on_text xatolik")
-        await m.answer(t(lang, "err", e=str(e)[:300]))
+        await m.answer(friendly_error(lang, e))
 
 
 # ---------------------------------------------------------------- fayllar
@@ -1453,122 +2351,144 @@ async def on_media(m: Message, bot: Bot, user: dict, lang: str, is_admin: bool):
         await handle_receipt(m, user, lang, plan)
         return
 
+    item = describe(m)
     st = state.get(uid)
-    if not st:
-        await m.answer(t(lang, "choose_first"), reply_markup=kb_main(lang, is_admin))
-        return
-    mode = st["mode"]
-    if mode in ("qr", "dl"):
-        await m.answer(t(lang, "need_text"))
-        return
-
-    wait = None
-    job = None
     try:
-        # yig'iladigan rejimlar (limit "Tayyor" bosilganda tekshiriladi)
-        if mode in ("img2pdf", "pdfmerge"):
-            path = await save_incoming(bot, m, st["dir"], prefix=f"{len(st['files']):03d}_")
-            if path is None:
-                await m.answer(t(lang, "not_file"))
+        # bir nechta fayl yig'ilmoqda (rasm → PDF yoki PDF birlashtirish)
+        if st and st["mode"] in ("img2pdf", "pdfmerge"):
+            need = "image" if st["mode"] == "img2pdf" else "pdf"
+            if not item or item["kind"] != need:
+                await m.answer(t(lang, "only_pdf" if need == "pdf" else "not_file"), reply_markup=collect_kb(lang))
                 return
-            if mode == "pdfmerge" and path.suffix.lower() != ".pdf":
-                path.unlink(missing_ok=True)
-                await m.answer(t(lang, "only_pdf"))
+            if item.get("size") and item["size"] > MAX_DOWNLOAD:
+                await m.answer(t(lang, "file_big"), reply_markup=collect_kb(lang))
                 return
+            path = await fetch(bot, item, st["dir"], prefix=f"{len(st['files']):03d}_")
             st["files"].append(path)
-            await m.answer(t(lang, "got_n", n=len(st["files"]), done=t(lang, "b_done")))
+            st["t"] = time.time()
+            await m.answer(
+                t(lang, "got_n", n=len(st["files"]), done=t(lang, "b_done")), reply_markup=collect_kb(lang)
+            )
             return
 
-        # rasm o'lchami
-        if mode == "resize":
-            path = await save_incoming(bot, m, st["dir"])
-            if path is None:
-                await m.answer(t(lang, "send_img"))
-                return
-            st["img"] = path
-            mt = SIZE_RE.match(m.caption or "")
-            if mt:
-                await do_resize(m, st, int(mt.group(1)), int(mt.group(2)), mt.group(3), user, lang, is_admin)
-            else:
-                await m.answer(t(lang, "img_got"))
-            return
-
-        if not await check_limit(m, user, lang, is_admin):
-            return
-        wait = await m.answer(t(lang, "wait"))
-        job = Path(tempfile.mkdtemp(dir=st["dir"]))
-        src = await save_incoming(bot, m, job)
-        if src is None:
+        if not item:
             await m.answer(t(lang, "not_file"))
             return
+        if item.get("size") and item["size"] > MAX_DOWNLOAD:
+            await m.answer(t(lang, "file_big"))
+            return
+        if st:
+            reset(uid)
 
-        ok = False
-        async with HEAVY:
-            if mode == "mp3":
-                out = job / "audio.mp3"
-                await run("ffmpeg", "-y", "-i", src, "-vn", "-c:a", "libmp3lame", "-q:a", "2", out)
-                await m.answer_audio(FSInputFile(out, filename="audio.mp3"))
-                ok = True
+        # rasmga izoh sifatida o'lcham yozilgan bo'lsa (masalan 360x600), darrov o'zgartiramiz
+        if item["kind"] == "image":
+            mt = SIZE_RE.match(m.caption or "")
+            if mt:
+                st = new_state(uid, "resize")
+                st["img"] = await fetch(bot, item, st["dir"])
+                await do_resize(m, st, int(mt.group(1)), int(mt.group(2)), mt.group(3), user, lang, is_admin)
+                return
 
-            elif mode == "stt":
-                text = await asyncio.to_thread(transcribe, src)
-                if text:
-                    await send_long(m, text)
-                    ok = True
-                else:
-                    await m.answer(t(lang, "no_speech"))
-
-            elif mode == "pdf2pptx":
-                if src.suffix.lower() != ".pdf":
-                    await m.answer(t(lang, "only_pdf"))
-                    return
-                out = job / "slayd.pptx"
-                await asyncio.to_thread(pdf_to_pptx, src, out)
-                await m.answer_document(FSInputFile(out))
-                ok = True
-
-            elif mode == "circle":
-                out = job / "circle.mp4"
-                await run(
-                    "ffmpeg", "-y", "-t", "60", "-i", src,
-                    "-vf", "crop='min(iw,ih)':'min(iw,ih)',scale=384:384",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", out,
-                )
-                await m.answer_video_note(FSInputFile(out), length=384)
-                ok = True
-
-            elif mode == "sticker":
-                out = job / "sticker.webp"
-                await asyncio.to_thread(make_sticker, src, out)
-                await m.answer_sticker(FSInputFile(out))
-                ok = True
-
-            elif mode == "gif":
-                out = job / "anim.mp4"
-                await run(
-                    "ffmpeg", "-y", "-t", "10", "-i", src, "-an",
-                    "-vf", "fps=15,scale=480:-2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                    "-movflags", "+faststart", out,
-                )
-                await m.answer_animation(FSInputFile(out))
-                ok = True
-        if ok:
-            await consume(user, is_admin)
+        remember(uid, m.message_id, item)
+        await m.reply(t(lang, "pick"), reply_markup=action_kb(lang, item["kind"], m.message_id))
     except Exception as e:
         log.exception("on_media xatolik")
-        msg = str(e)
-        if "too big" in msg.lower():
-            msg = t(lang, "file_big")
-        await m.answer(t(lang, "err", e=msg[:300]))
-    finally:
-        if job:
-            shutil.rmtree(job, ignore_errors=True)
-        if wait:
-            try:
-                await wait.delete()
-            except Exception:
-                pass
+        await m.answer(friendly_error(lang, e))
+
+
+# ---------------------------------------------------------------- fon vazifalari
+
+last_reminded: dict[int, float] = {}
+REMIND_AFTER = 15 * 60  # 15 daqiqa
+
+
+async def reminder_loop(bot: Bot) -> None:
+    """Tasdiqlanmagan to'lovlarni adminga qayta eslatadi."""
+    while True:
+        try:
+            await asyncio.sleep(60)
+            rows = await db.all(
+                "SELECT * FROM orders WHERE status='pending' AND created<? AND created>?",
+                now() - REMIND_AFTER,
+                now() - 3 * 86400,
+            )
+            for o in rows:
+                if time.time() - last_reminded.get(o["id"], 0) < REMIND_AFTER:
+                    continue
+                u = await db.one("SELECT * FROM users WHERE id=?", o["user_id"]) or {"name": "?", "username": ""}
+                mins = (now() - o["created"]) // 60
+                kb = InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [
+                            InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"oa:{o['id']}"),
+                            InlineKeyboardButton(text="❌ Rad etish", callback_data=f"or:{o['id']}"),
+                        ]
+                    ]
+                )
+                text = (
+                    f"⏰ Eslatma: tasdiqlanmagan to'lov bor ({mins} daqiqa)\n"
+                    f"👤 {ufmt(u)}\n🆔 {o['user_id']}\n"
+                    f"💎 {L['uz']['plan_' + o['plan']]} — {money(o['amount'])} so'm\n#{o['id']}"
+                )
+                if await notify_admins(bot, text, kb):
+                    last_reminded[o["id"]] = time.time()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("reminder_loop xatolik")
+
+
+async def expiry_loop(bot: Bot) -> None:
+    """Premium muddati tugaganlarga bir marta «Qayta olasizmi?» deb yozadi."""
+    while True:
+        try:
+            await asyncio.sleep(300)
+            rows = await db.all(
+                "SELECT u.id AS id, u.lang AS lang, u.premium_until AS until FROM users u "
+                "LEFT JOIN expiry_notified e ON e.user_id=u.id AND e.until=u.premium_until "
+                "WHERE u.premium_until>0 AND u.premium_until<? AND e.user_id IS NULL LIMIT 50",
+                now(),
+            )
+            for r in rows:
+                lg = r["lang"] or "uz"
+                kb = InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [
+                            InlineKeyboardButton(text=t(lg, "btn_yes"), callback_data="rn:y"),
+                            InlineKeyboardButton(text=t(lg, "btn_no"), callback_data="rn:n"),
+                        ]
+                    ]
+                )
+                try:
+                    await bot.send_message(r["id"], t(lg, "exp_msg"), reply_markup=kb)
+                except Exception as e:
+                    log.warning("Premium tugagani haqida yozib bo'lmadi (%s): %s", r["id"], e)
+                await db.exec(
+                    "INSERT INTO expiry_notified(user_id, until) VALUES (?,?) "
+                    "ON CONFLICT (user_id, until) DO NOTHING",
+                    r["id"], r["until"],
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("expiry_loop xatolik")
+
+
+async def janitor_loop() -> None:
+    """Eskirgan vaqtinchalik holatlarni tozalaydi (xotira va disk to'lib qolmasligi uchun)."""
+    while True:
+        try:
+            await asyncio.sleep(300)
+            for uid, st in list(state.items()):
+                if time.time() - st.get("t", time.time()) > 1800:
+                    reset(uid)
+            if len(items) > 1000:
+                for uid in list(items)[:500]:
+                    items.pop(uid, None)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("janitor_loop xatolik")
 
 
 # ---------------------------------------------------------------- ishga tushirish
@@ -1602,6 +2522,11 @@ async def main() -> None:
     dp = Dispatcher()
     dp.include_router(router)
     await set_commands(bot)
+    bg_tasks = [  # noqa: F841 (havolalar saqlanadi)
+        asyncio.create_task(reminder_loop(bot)),
+        asyncio.create_task(expiry_loop(bot)),
+        asyncio.create_task(janitor_loop()),
+    ]
 
     # Render (bepul Web Service) port ochilishini talab qiladi: kichik "ok" server
     port = os.getenv("PORT")
