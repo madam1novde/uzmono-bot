@@ -86,3 +86,17 @@ Chek yuborilib, 15 daqiqa ichida tasdiqlanmasa, bot adminga ✅/❌ tugmalari bi
 ## Yuklama (ko'p foydalanuvchi)
 - `HEAVY_LIMIT` (2) — bir vaqtda nechta og'ir ish; `MAX_QUEUE` (20) — navbat chegarasi; `RUN_TIMEOUT` (240), `BG_TIMEOUT` (300) soniya.
 - Bepul Render (0.1 CPU) kuchsiz: ko'p odam bir vaqtda og'ir fayl yuborsa navbat bo'ladi. Ko'p foydalanuvchi bo'lsa pullik tarifga o'ting.
+
+## Limitlar (yangilangan)
+- Cheksiz (kunlik limitga kirmaydi): link → video yuklash, 🎵 qo'shiq izlash, MP3 ajratib olish.
+- ⭕ Dumaloq video: kuniga `CIRCLE_DAILY` (10) ta. 🎞 GIF: kuniga `GIF_DAILY` (1) ta.
+- Boshqa amallar: kuniga `DAILY_LIMIT` (5) ta. Premium va admin uchun hammasi cheksiz.
+
+## Admin: 🔍 Tekshiruv
+Admin panelda 🔍 Tekshiruv → ID yoki @username yozing. Bot profil, premium holati, buyurtmalar va so'nggi 25 harakatni (yozgan matnlari, yuborgan fayl turi, bosgan tugmalari) ko'rsatadi. Harakatlar 30 kun saqlanadi; faylning o'zi saqlanmaydi.
+
+## Guruhlar va kanallar
+- Botni guruhga qo'shing. Guruhda bot faqat o'ziga qaratilgan xabarlarga javob beradi: buyruqlar, `@uzmono_bot` eslatmasi yoki botga javob. Fayl/link yuborib `@uzmono_bot` deb yozing yoki biror xabarga javob berib `/menu` (yoki `@uzmono_bot`) yuboring — tugmalar chiqadi.
+- Bot hamma xabarni ko'rishi uchun (ixtiyoriy): BotFather → /setprivacy → Disable, yoki botni guruhda admin qiling. Har xabarga javob berishini xohlasangiz `GROUP_AUTO=1` qo'ying (tavsiya etilmaydi).
+- To'lov/premium faqat shaxsiy chatda.
+- Kanal: botni kanalga admin qiling — har bir yangi postga bot avtomatik reaksiya (👍❤🔥🎉🤩👏😍💯🏆⚡ dan tasodifiy) qo'yadi. Telegram botga bitta postga faqat 1 ta reaksiya qo'yishga ruxsat beradi.

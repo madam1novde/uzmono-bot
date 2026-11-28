@@ -11,6 +11,7 @@ import glob
 import html
 import json
 import logging
+import random
 import os
 import re
 import shutil
@@ -54,6 +55,9 @@ CHANNEL = os.getenv("CHANNEL", "@duelum")  # majburiy obuna kanali
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "u7bbek").lstrip("@")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)  # xohlasangiz raqamli ID (xavfsizroq)
 DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "5"))  # oddiy foydalanuvchi uchun kuniga amal soni
+GROUP_AUTO = os.getenv("GROUP_AUTO", "0") == "1"  # guruhda har bir xabarga javob berish (odatda o'chiq)
+REACTIONS = ["👍", "❤", "🔥", "🎉", "🤩", "👏", "😍", "💯", "🏆", "⚡"]  # kanal postlariga qo'yiladigan reaksiyalar
+CIRCLE_DAILY = int(os.getenv("CIRCLE_DAILY", "10"))  # kuniga dumaloq video soni
 GIF_DAILY = int(os.getenv("GIF_DAILY", "1"))  # oddiy foydalanuvchi uchun kuniga GIF soni
 CARD_NUMBER = os.getenv("CARD_NUMBER", "").strip()
 CARD_HOLDER = os.getenv("CARD_HOLDER", "").strip()
@@ -206,6 +210,9 @@ L = {
         "song_unavailable": "⚠️ Qo'shiq xizmati hozir javob bermayapti. Birozdan keyin urinib ko'ring.",
         "song_caption": "🎵 {title}\n👤 {artist}\n💿 {album}\n\n⏱ Bu 30 soniyalik rasmiy namuna. To'liq qo'shiqni quyidagi tugmalar orqali tinglang.",
         "song_nopreview": "\n\nℹ️ Namuna mavjud emas, to'liq qo'shiqni quyidagi tugmalar orqali tinglang.",
+        "circle_limit": "⛔ Dumaloq video kuniga {n} marta bepul. Ertaga qayta urinib ko'ring yoki 💎 Premium oling.",
+        "group_hi": '👋 Men Uz Mono botman. Guruhda ishlatish: faylni yuborib menga @{bot} deb yozing yoki faylga javob berib /menu yuboring. Premium va sozlamalar — shaxsiy chatda: https://t.me/{bot}',
+        "menu_hint": 'ℹ️ Biror xabarga (rasm, video, PDF, link) javob berib /menu yuboring yoki @bot nomini yozing.',
         "busy": "⏳ Oldingi vazifangiz hali tugamadi, biroz kuting.",
         "server_busy": "⏳ Hozir bot band (juda ko'p so'rov). 1-2 daqiqadan keyin qayta urinib ko'ring.",
         "exp_msg": "⌛ Premium muddatingiz tugadi.\n\nQayta olasizmi?",
@@ -349,6 +356,9 @@ L = {
         "song_unavailable": "⚠️ Сервис песен сейчас не отвечает. Попробуйте чуть позже.",
         "song_caption": "🎵 {title}\n👤 {artist}\n💿 {album}\n\n⏱ Это официальный 30-секундный фрагмент. Полную песню слушайте по кнопкам ниже.",
         "song_nopreview": "\n\nℹ️ Фрагмента нет, слушайте полную песню по кнопкам ниже.",
+        "circle_limit": "⛔ Кружки — {n} раз в день бесплатно. Попробуйте завтра или возьмите 💎 Premium.",
+        "group_hi": '👋 Я бот Uz Mono. В группе: отправьте файл с упоминанием @{bot} или ответьте на файл командой /menu. Премиум и настройки — в личке: https://t.me/{bot}',
+        "menu_hint": 'ℹ️ Ответьте на сообщение (фото, видео, PDF, ссылку) командой /menu или упомяните бота.',
         "busy": "⏳ Предыдущая задача ещё не завершена, подождите.",
         "server_busy": "⏳ Бот сейчас перегружен. Попробуйте через 1–2 минуты.",
         "exp_msg": "⌛ Срок вашего Premium закончился.\n\nПродлить?",
@@ -492,6 +502,9 @@ L = {
         "song_unavailable": "⚠️ The song service is not responding right now. Try again shortly.",
         "song_caption": "🎵 {title}\n👤 {artist}\n💿 {album}\n\n⏱ This is the official 30-second preview. Listen to the full song with the buttons below.",
         "song_nopreview": "\n\nℹ️ No preview available, listen to the full song with the buttons below.",
+        "circle_limit": "⛔ Round videos: {n} per day for free. Try again tomorrow or get 💎 Premium.",
+        "group_hi": "👋 I'm the Uz Mono bot. In a group: send a file mentioning @{bot}, or reply to a file with /menu. Premium and settings are in private chat: https://t.me/{bot}",
+        "menu_hint": 'ℹ️ Reply to a message (photo, video, PDF, link) with /menu or mention the bot.',
         "busy": "⏳ Your previous task is still running, please wait.",
         "server_busy": "⏳ The bot is very busy right now. Please try again in a minute or two.",
         "exp_msg": "⌛ Your Premium has expired.\n\nWould you like to renew?",
@@ -523,6 +536,7 @@ MODE_TEXTS = {x for k in MODE_KEYS for x in TXT["b_" + k]}
 ADM_GIVE = "💎 Premium berish"
 ADM_STATS = "📊 Statistika"
 ADM_USERS = "👥 Foydalanuvchilar"
+ADM_CHECK = "🔍 Tekshiruv"
 ADM_BACK = "🔙 Menyu"
 
 # ---------------------------------------------------------------- baza
@@ -537,6 +551,8 @@ SCHEMA = [
     "status TEXT, created BIGINT)",
     "CREATE TABLE IF NOT EXISTS payments (charge_id TEXT PRIMARY KEY, user_id BIGINT, plan TEXT, "
     "amount INTEGER, created BIGINT)",
+    "CREATE TABLE IF NOT EXISTS activity (user_id BIGINT, ts BIGINT, kind TEXT, detail TEXT)",
+    "CREATE INDEX IF NOT EXISTS activity_user ON activity (user_id, ts)",
     "CREATE TABLE IF NOT EXISTS expiry_notified (user_id BIGINT, until BIGINT, PRIMARY KEY (user_id, until))",
 ]
 
@@ -733,7 +749,8 @@ def kb_admin() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text=ADM_GIVE), KeyboardButton(text=ADM_STATS)],
-            [KeyboardButton(text=ADM_USERS), KeyboardButton(text=ADM_BACK)],
+            [KeyboardButton(text=ADM_USERS), KeyboardButton(text=ADM_CHECK)],
+            [KeyboardButton(text=ADM_BACK)],
         ],
         resize_keyboard=True,
     )
@@ -1007,6 +1024,46 @@ async def touch_user(tg) -> tuple[dict, bool]:
     return row, False
 
 
+async def group_wants(m: Message, bot: Bot) -> bool:
+    """Guruhda xabar botga qaratilganmi: buyruq, @eslatma yoki botga javob."""
+    if GROUP_AUTO:
+        return True
+    uname = (await bot_username(bot)).lower()
+    text = (m.text or m.caption or "").strip()
+    if text.startswith("/"):
+        first = text.split()[0].lower()
+        return "@" not in first or first.endswith("@" + uname)
+    if "@" + uname in text.lower():
+        return True
+    r = m.reply_to_message
+    return bool(r and r.from_user and (r.from_user.username or "").lower() == uname)
+
+
+async def log_activity(event, uid: int) -> None:
+    """Foydalanuvchi nima qilganini qisqacha yozib boradi (admin «Tekshiruv» uchun)."""
+    try:
+        if isinstance(event, Message):
+            if event.text:
+                kind, detail = "💬", event.text
+            elif getattr(event, "successful_payment", None):
+                kind, detail = "💳", "to'lov"
+            else:
+                names = ("photo", "video", "document", "voice", "audio", "video_note", "animation")
+                kind = "📎 " + next((n for n in names if getattr(event, n, None)), "fayl")
+                detail = event.caption or ""
+        else:
+            d = event.data or ""
+            if d in ("noop",) or d.startswith("lang:"):
+                return
+            kind, detail = "🔘", d
+        await db.exec(
+            "INSERT INTO activity(user_id, ts, kind, detail) VALUES (?,?,?,?)",
+            uid, now(), kind, (detail or "")[:200],
+        )
+    except Exception:
+        log.exception("activity yozilmadi")
+
+
 class Gate(BaseMiddleware):
     """Har bir xabar/tugma oldidan: foydalanuvchini yozadi, til va obunani tekshiradi."""
 
@@ -1016,8 +1073,10 @@ class Gate(BaseMiddleware):
             return await handler(event, data)
         bot: Bot = data["bot"]
         is_msg = isinstance(event, Message)
-        if is_msg and event.chat.type != "private":
-            return  # guruhlarda ishlamaymiz
+        if is_msg and event.chat.type not in ("private", "group", "supergroup"):
+            return
+        if is_msg and event.chat.type != "private" and not await group_wants(event, bot):
+            return  # guruhda faqat murojaat qilingan xabarlarga javob beramiz
 
         user, is_new = await touch_user(tg)
         admin = is_admin_user(tg)
@@ -1028,12 +1087,17 @@ class Gate(BaseMiddleware):
         data["user"] = user
         data["lang"] = user["lang"] or "uz"
         data["is_admin"] = admin
+        if not admin:
+            await log_activity(event, tg.id)
 
         # To'lov xabari hech qachon bloklanmasin (obuna/til tekshiruvisiz o'tadi)
         if is_msg and event.successful_payment:
             return await handler(event, data)
 
         if not user["lang"]:  # til tanlanmagan: avval til
+            if is_msg and event.chat.type != "private":
+                await event.answer(f"👉 https://t.me/{await bot_username(bot)}  — /start")
+                return
             if is_msg:
                 await event.answer(t("uz", "choose_lang"), reply_markup=lang_kb())
                 return
@@ -1066,14 +1130,18 @@ async def send_welcome(m: Message, tg, lang: str, admin: bool) -> None:
 
 
 @router.message(CommandStart())
-async def start(m: Message, lang: str, is_admin: bool):
+async def start(m: Message, bot: Bot, lang: str, is_admin: bool):
     clear_flows(m.from_user.id)
+    if m.chat.type != "private":
+        await m.answer(t(lang, "group_hi", bot=await bot_username(bot)))
+        return
     await send_welcome(m, m.from_user, lang, is_admin)
 
 
 @router.message(Command("help"))
 async def help_cmd(m: Message, lang: str, is_admin: bool):
-    await m.answer(t(lang, "help", limit=DAILY_LIMIT) + t(lang, "hint"), reply_markup=kb_main(lang, is_admin))
+    kb = kb_main(lang, is_admin) if m.chat.type == "private" else None
+    await m.answer(t(lang, "help", limit=DAILY_LIMIT) + t(lang, "hint"), reply_markup=kb)
 
 
 @router.message(Command("lang"))
@@ -1137,6 +1205,9 @@ async def profile(m: Message, user: dict, lang: str, is_admin: bool):
 
 
 async def show_premium(target: Message, user: dict, lang: str, admin: bool) -> None:
+    if target.chat.type != "private":  # to'lov faqat shaxsiy chatda
+        await target.answer(t(lang, "group_hi", bot=await bot_username(target.bot)))
+        return
     note = ""
     if not admin and user["premium_until"] > now():
         note = t(lang, "prem_note", until=fmt_dt(user["premium_until"]))
@@ -1393,6 +1464,41 @@ async def admin_give(m: Message, is_admin: bool):
     await m.answer("Premium berish: foydalanuvchi ID raqamini yozing.\n(ID ni foydalanuvchi botga /start bosganda ko'radi.)")
 
 
+@router.message(F.text == ADM_CHECK)
+async def admin_check(m: Message, is_admin: bool):
+    if not is_admin:
+        return
+    admin_state[m.from_user.id] = {"step": "check"}
+    await m.answer("🔍 Tekshiruv: foydalanuvchi ID raqami yoki username yozing (masalan 123456789 yoki @bob).")
+
+
+async def admin_check_user(m: Message) -> None:
+    q = (m.text or "").strip()
+    if q.isdigit():
+        row = await db.one("SELECT * FROM users WHERE id=?", int(q))
+    else:
+        row = await db.one("SELECT * FROM users WHERE LOWER(username)=?", q.lstrip("@").lower())
+    if not row:
+        await m.answer("❌ Bunday foydalanuvchi topilmadi. Boshqa ID/username yozing yoki «🔙 Menyu» ni bosing.")
+        return
+    uid = row["id"]
+    prem = f"Premium — {fmt_dt(row['premium_until'])} gacha" if row["premium_until"] > now() else "Oddiy"
+    orders = await db.all("SELECT plan, status, created FROM orders WHERE user_id=? ORDER BY created DESC LIMIT 3", uid)
+    ords = "\n".join(f"   • {o['plan']} — {o['status']} ({fmt_dt(o['created'])})" for o in orders) or "   yo'q"
+    head = (
+        f"👤 {ufmt(row)}\n🆔 {uid}\n🌐 Til: {row['lang'] or '—'}\n📅 Qo'shilgan: {fmt_dt(row['joined'])}\n"
+        f"💎 {prem}\n📊 Bugungi amallar: {await used_today(uid)}\n🧾 So'nggi buyurtmalar:\n{ords}\n"
+    )
+    acts = await db.all("SELECT ts, kind, detail FROM activity WHERE user_id=? ORDER BY ts DESC LIMIT 25", uid)
+    if acts:
+        lines = [f"{fmt_dt(a['ts'])} {a['kind']} {a['detail']}".rstrip() for a in reversed(acts)]
+        body = "\n📝 So'nggi harakatlar:\n" + "\n".join(lines)
+    else:
+        body = "\n📝 Yozuvlar yo'q (tarix bot yangilangandan keyin yozila boshlaydi)."
+    await send_long(m, head + body)
+    await m.answer("Yana ID/username yozishingiz yoki «🔙 Menyu» ni bosishingiz mumkin.")
+
+
 @router.message(F.text == ADM_STATS)
 async def admin_stats(m: Message, is_admin: bool):
     if not is_admin:
@@ -1553,9 +1659,10 @@ ACTIONS = {
     "image": ["pdf", "addimg", "resize", "sticker", "gray", "imgcomp", "rotate"],
     "pdf": ["pptx", "merge", "pdfimg", "pdftxt", "split"],
     "audio": ["stt", "song", "mp3"],
-    "link": ["dl", "qr"],
+    "link": ["dl", "mp3", "song", "qr"],
     "text": ["song", "qr"],
 }
+FREE_ACTS = {"dl", "song", "mp3"}  # cheksiz: kunlik limitga kirmaydi
 COLLECT_MODE = {"addimg": "img2pdf", "merge": "pdfmerge", "resize": "resize", "split": "split"}
 
 
@@ -1639,29 +1746,45 @@ def prem_kb(lang: str) -> InlineKeyboardMarkup:
 # ---- GIF uchun alohida kunlik limit
 
 
+LIMITED = {"gif": ("gif", GIF_DAILY, "gif_limit"), "circle": ("circle", CIRCLE_DAILY, "circle_limit")}
+
+
+def special_key(act: str) -> str:
+    return LIMITED[act][0] + ":" + today_key()
+
+
 def gif_key() -> str:
-    return "gif:" + today_key()
+    return special_key("gif")
 
 
-async def gif_allowed(target: Message, user: dict, lang: str, admin: bool) -> bool:
+async def special_allowed(target: Message, act: str, user: dict, lang: str, admin: bool) -> bool:
     if unlimited(user, admin):
         return True
-    row = await db.one("SELECT n FROM daily_use WHERE user_id=? AND day=?", user["id"], gif_key())
-    if (row["n"] if row else 0) >= GIF_DAILY:
-        await target.answer(t(lang, "gif_limit", n=GIF_DAILY), reply_markup=prem_kb(lang))
+    _, cap, msg = LIMITED[act]
+    row = await db.one("SELECT n FROM daily_use WHERE user_id=? AND day=?", user["id"], special_key(act))
+    if (row["n"] if row else 0) >= cap:
+        await target.answer(t(lang, msg, n=cap), reply_markup=prem_kb(lang))
         return False
     return True
 
 
-async def consume_gif(user: dict, admin: bool) -> None:
+async def gif_allowed(target, user, lang, admin):
+    return await special_allowed(target, "gif", user, lang, admin)
+
+
+async def consume_special(act: str, user: dict, admin: bool) -> None:
     if unlimited(user, admin):
         return
     await db.exec(
         "INSERT INTO daily_use(user_id, day, n) VALUES (?,?,1) "
         "ON CONFLICT (user_id, day) DO UPDATE SET n = daily_use.n + 1",
         user["id"],
-        gif_key(),
+        special_key(act),
     )
+
+
+async def consume_gif(user, admin):
+    await consume_special("gif", user, admin)
 
 
 # ---- band bo'lish, navbat (ko'p odam bir vaqtda ishlatganda bot qotmasligi uchun)
@@ -1869,7 +1992,14 @@ async def handle_song(target: Message, bot: Bot, item: dict, job: Path, lang: st
     if item["kind"] == "text":
         query = item["text"].strip()
     else:
-        src = await fetch(bot, item, job)
+        if item["kind"] == "link":
+            mt = URL_RE.search(item["text"])
+            if not mt:
+                await target.answer(t(lang, "bad_link"))
+                return False
+            src = await bg(ytdl, mt.group(0), job)
+        else:
+            src = await fetch(bot, item, job)
         found = await shazam_identify(src, job)
         if found:
             query = f"{found.get('artist') or ''} {found['title']}".strip()
@@ -2106,7 +2236,7 @@ async def do_dl(target: Message, bot: Bot, uid: int, text: str, job: Path, lang:
     remember(uid, sent.message_id, {"kind": "video", "path": str(kept), "ext": kept.suffix})
     try:
         await sent.edit_reply_markup(
-            reply_markup=action_kb(lang, "video", sent.message_id, acts=["circle", "song"])
+            reply_markup=action_kb(lang, "video", sent.message_id, acts=["circle", "song", "mp3"])
         )
     except Exception:
         log.warning("Tugmalarni qo'shib bo'lmadi")
@@ -2216,9 +2346,10 @@ async def on_action(c: CallbackQuery, bot: Bot, user: dict, lang: str, is_admin:
             await target.answer(t(lang, "got_n", n=1, done=t(lang, "b_done")), reply_markup=collect_kb(lang))
         return
 
-    if not await check_limit(target, user, lang, is_admin):
+    free = act in FREE_ACTS or act in LIMITED  # alohida hisoblanadi yoki cheksiz
+    if not free and not await check_limit(target, user, lang, is_admin):
         return
-    if act == "gif" and not await gif_allowed(target, user, lang, is_admin):
+    if act in LIMITED and not await special_allowed(target, act, user, lang, is_admin):
         return
 
     busy_users.add(uid)
@@ -2235,13 +2366,21 @@ async def on_action(c: CallbackQuery, bot: Bot, user: dict, lang: str, is_admin:
                         ok = await do_dl(target, bot, uid, item["text"], job, lang)
                     elif act == "song":
                         ok = await handle_song(target, bot, item, job, lang)
+                    elif act == "mp3" and item["kind"] == "link":
+                        mt = URL_RE.search(item["text"])
+                        if not mt:
+                            await target.answer(t(lang, "bad_link"))
+                        else:
+                            src = await bg(ytdl, mt.group(0), job)
+                            ok = await do_convert("mp3", src, job, target, lang)
                     else:
                         src = await fetch(bot, item, job)
                         ok = await do_convert(act, src, job, target, lang)
         if ok:
-            await consume(user, is_admin)
-            if act == "gif":
-                await consume_gif(user, is_admin)
+            if act in LIMITED:
+                await consume_special(act, user, is_admin)
+            elif not free:
+                await consume(user, is_admin)
     except Exception as e:
         log.exception("on_action xatolik")
         await target.answer(friendly_error(lang, e))
@@ -2295,29 +2434,86 @@ async def on_renew(c: CallbackQuery, user: dict, lang: str, is_admin: bool):
         await c.message.answer(t(lang, "renew_no"), reply_markup=kb_main(lang, is_admin))
 
 
+# ---------------------------------------------------------------- guruhlar: /menu va kanal reaksiyalari
+
+
+async def menu_for(src: Message, reply_to: Message, uid: int, lang: str) -> bool:
+    """src xabari (fayl, matn yoki link) uchun tugmalarni reply_to ga javoban ko'rsatadi."""
+    item = describe(src)
+    if item:
+        if item.get("size") and item["size"] > MAX_DOWNLOAD:
+            await reply_to.answer(t(lang, "file_big"))
+            return True
+    else:
+        txt = (src.text or src.caption or "").strip()
+        if not txt:
+            return False
+        item = {"kind": "link" if URL_RE.search(txt) else "text", "text": txt}
+    mid = src.message_id
+    remember(uid, mid, item)
+    await reply_to.reply(t(lang, "pick"), reply_markup=action_kb(lang, item["kind"], mid))
+    return True
+
+
+@router.message(Command("menu"))
+async def menu_cmd(m: Message, lang: str):
+    r = m.reply_to_message
+    if not r or not await menu_for(r, m, m.from_user.id, lang):
+        await m.answer(t(lang, "menu_hint"))
+
+
+@router.channel_post()
+async def on_channel_post(m: Message, bot: Bot):
+    """Bot kanalda admin bo'lsa, har bir yangi postga reaksiya qo'yadi."""
+    try:
+        from aiogram.types import ReactionTypeEmoji
+
+        await bot.set_message_reaction(
+            chat_id=m.chat.id,
+            message_id=m.message_id,
+            reaction=[ReactionTypeEmoji(emoji=random.choice(REACTIONS))],
+        )
+    except Exception as e:
+        log.warning("Reaksiya qo'yib bo'lmadi (%s): %s", m.chat.id, e)
+
+
 # ---------------------------------------------------------------- matn
 
 
 @router.message(F.text & ~F.text.startswith("/"))
 async def on_text(m: Message, bot: Bot, user: dict, lang: str, is_admin: bool):
     uid = m.from_user.id
-    ast = admin_state.get(uid)
+    private = m.chat.type == "private"
+    ast = admin_state.get(uid) if private else None
     if is_admin and ast and ast.get("step") == "ask_id":
         await admin_got_id(m)
         return
-    if uid in pending_receipt:
+    if is_admin and ast and ast.get("step") == "check":
+        await admin_check_user(m)
+        return
+    if private and uid in pending_receipt:
         await m.answer(t(lang, "send_receipt"))
         return
+    text = m.text
     st = state.get(uid)
     try:
+        if not private:
+            uname = await bot_username(bot)
+            r = m.reply_to_message
+            clean = re.sub("@" + re.escape(uname), "", m.text, flags=re.I).strip()
+            # «@bot» deb boshqa xabarga javob berilsa: o'sha xabar ustida ishlaymiz
+            if r and not (r.from_user and r.from_user.is_bot) and not clean:
+                if await menu_for(r, m, uid, lang):
+                    return
+            text = clean or m.text
         if st and st["mode"] == "resize":
-            mt = SIZE_RE.match(m.text)
+            mt = SIZE_RE.match(text)
             if mt:
                 await do_resize(m, st, int(mt.group(1)), int(mt.group(2)), mt.group(3), user, lang, is_admin)
                 return
             reset(uid)  # o'lcham emas: oddiy matn sifatida davom etamiz
         elif st and st["mode"] == "split":
-            pages = parse_pages(m.text, st["pages"])
+            pages = parse_pages(text, st["pages"])
             if not pages:
                 await m.answer(t(lang, "bad_pages", n=st["pages"]))
                 return
@@ -2332,8 +2528,8 @@ async def on_text(m: Message, bot: Bot, user: dict, lang: str, is_admin: bool):
         elif st and st["mode"] in ("img2pdf", "pdfmerge"):
             await m.answer(t(lang, "need_file"), reply_markup=collect_kb(lang))
             return
-        kind = "link" if URL_RE.search(m.text) else "text"
-        remember(uid, m.message_id, {"kind": kind, "text": m.text})
+        kind = "link" if URL_RE.search(text) else "text"
+        remember(uid, m.message_id, {"kind": kind, "text": text})
         await m.reply(t(lang, "pick"), reply_markup=action_kb(lang, kind, m.message_id))
     except Exception as e:
         log.exception("on_text xatolik")
@@ -2346,7 +2542,7 @@ async def on_text(m: Message, bot: Bot, user: dict, lang: str, is_admin: bool):
 @router.message(F.photo | F.video | F.document | F.voice | F.audio | F.video_note | F.animation)
 async def on_media(m: Message, bot: Bot, user: dict, lang: str, is_admin: bool):
     uid = m.from_user.id
-    plan = pending_receipt.get(uid)
+    plan = pending_receipt.get(uid) if m.chat.type == "private" else None
     if plan:
         await handle_receipt(m, user, lang, plan)
         return
@@ -2482,6 +2678,7 @@ async def janitor_loop() -> None:
             for uid, st in list(state.items()):
                 if time.time() - st.get("t", time.time()) > 1800:
                     reset(uid)
+            await db.exec("DELETE FROM activity WHERE ts<?", now() - 30 * 86400)
             if len(items) > 1000:
                 for uid in list(items)[:500]:
                     items.pop(uid, None)
@@ -2497,7 +2694,7 @@ async def janitor_loop() -> None:
 async def set_commands(bot: Bot) -> None:
     names = {
         "uz": [("start", "Botni ishga tushirish"), ("help", "Yordam"), ("premium", "Premium"),
-               ("profile", "Profil"), ("lang", "Tilni o'zgartirish")],
+               ("profile", "Profil"), ("menu", "Javob berilgan xabar uchun tugmalar"), ("lang", "Tilni o'zgartirish")],
         "ru": [("start", "Запустить бота"), ("help", "Помощь"), ("premium", "Премиум"),
                ("profile", "Профиль"), ("lang", "Сменить язык")],
         "en": [("start", "Start the bot"), ("help", "Help"), ("premium", "Premium"),
