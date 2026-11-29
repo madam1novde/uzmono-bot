@@ -43,7 +43,7 @@ from aiogram.types import (
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("bot")
 router = Router()
-HEAVY = asyncio.Semaphore(int(os.getenv("HEAVY_LIMIT", "2")))  # bir vaqtda og'ir ishlar soni
+HEAVY = asyncio.Semaphore(int(os.getenv("HEAVY_LIMIT", "1")))  # bir vaqtda og'ir ishlar soni
 MAX_QUEUE = int(os.getenv("MAX_QUEUE", "20"))  # navbatda kutayotganlar chegarasi
 RUN_TIMEOUT = int(os.getenv("RUN_TIMEOUT", "240"))  # ffmpeg ishi uchun (soniya)
 BG_TIMEOUT = int(os.getenv("BG_TIMEOUT", "300"))  # yuklash/matnga aylantirish uchun (soniya)
@@ -54,9 +54,15 @@ BOT_NAME = "Uz Mono"
 CHANNEL = os.getenv("CHANNEL", "@duelum")  # majburiy obuna kanali
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "u7bbek").lstrip("@")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)  # xohlasangiz raqamli ID (xavfsizroq)
+PREM_LIMITS = {  # premium foydalanuvchilar uchun kunlik amal soni
+    "d1": int(os.getenv("PREM_LIMIT_D1", "15")),  # 1 kunlik
+    "w1": int(os.getenv("PREM_LIMIT_W1", "15")),  # 1 haftalik
+    "m1": int(os.getenv("PREM_LIMIT_M1", "30")),  # 1 oylik
+}
 DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "5"))  # oddiy foydalanuvchi uchun kuniga amal soni
 GROUP_AUTO = os.getenv("GROUP_AUTO", "0") == "1"  # guruhda har bir xabarga javob berish (odatda o'chiq)
 REACTIONS = ["👍", "❤", "🔥", "🎉", "🤩", "👏", "😍", "💯", "🏆", "⚡"]  # kanal postlariga qo'yiladigan reaksiyalar
+REF_NEED = int(os.getenv("REF_NEED", "10"))  # nechta do'st = 1 kun premium
 CIRCLE_DAILY = int(os.getenv("CIRCLE_DAILY", "10"))  # kuniga dumaloq video soni
 GIF_DAILY = int(os.getenv("GIF_DAILY", "1"))  # oddiy foydalanuvchi uchun kuniga GIF soni
 CARD_NUMBER = os.getenv("CARD_NUMBER", "").strip()
@@ -114,7 +120,7 @@ L = {
             "⬇️ Link → video (YouTube, Instagram, TikTok)\n🖼 Rasm → PDF\n📎 PDF birlashtirish\n"
             "📊 PDF → PPTX\n📐 Rasm o'lchami (masalan 360x600)\n⭕ Dumaloq video\n"
             "🙂 Rasm → stiker\n🎞 Video → GIF\n\n"
-            "🆓 Bepul: kuniga {limit} ta amal.\n💎 Premium: cheksiz.\n\n"
+            "🆓 Bepul: kuniga {limit} ta amal.\n💎 Premium: kuniga 15–30 ta amal.\n🔗 Link orqali video yuklash, MP3 va qo'shiq izlash — hamma uchun cheksiz.\n\n"
             "Buyruqlar: /start /help /premium /profile /lang\n"
             "Muammo bo'lsa «🆘 Adminga murojaat» tugmasini bosing."
         ),
@@ -143,14 +149,14 @@ L = {
         "not_file": "Bu turdagi fayl emas.",
         "no_speech": "Ovozdan matn topilmadi.",
         "vid_big": "Video 50 MB dan katta, Telegram bot yubora olmaydi.",
-        "limit": "⛔ Bugungi bepul limit ({n} ta) tugadi.\n💎 Premium bilan cheksiz foydalaning yoki ertaga qayta urinib ko'ring.",
+        "limit": "⛔ Bugungi bepul limit ({n} ta) tugadi.\n💎 Premium bilan kuniga 15–30 ta amal qiling yoki ertaga qayta urinib ko'ring.",
         "limit_btn": "💎 Premium olish",
         "profile": "👤 Profil\n\n🆔 ID: {id}\n👤 Ism: {name}\n💎 Holat: {status}\n📊 Bugun: {usage}",
         "st_admin": "Admin (cheksiz)",
         "st_premium": "Premium — {until} gacha",
         "st_free": "Oddiy (bepul)",
         "unlimited": "cheksiz",
-        "prem": "💎 Premium\n\nCheksiz foydalanish. Bepul rejimda kuniga {limit} ta amal.{note}\n\nTarifni tanlang 👇",
+        "prem": "💎 Premium\n\n• 1 kun — kuniga 15 ta amal\n• 1 hafta — kuniga 15 ta amal\n• 1 oy — kuniga 30 ta amal\n• Link orqali yuklash, MP3, qo'shiq izlash — cheksiz\n\nBepul rejimda kuniga {limit} ta amal.{note}\n\nTarifni tanlang 👇",
         "prem_note": "\n\n✅ Premium faol: {until} gacha. Yangi tarif olsangiz muddat ustiga qo'shiladi.",
         "plan_d1": "1 kun",
         "plan_w1": "1 hafta",
@@ -213,6 +219,12 @@ L = {
         "circle_limit": "⛔ Dumaloq video kuniga {n} marta bepul. Ertaga qayta urinib ko'ring yoki 💎 Premium oling.",
         "group_hi": '👋 Men Uz Mono botman. Guruhda ishlatish: faylni yuborib menga @{bot} deb yozing yoki faylga javob berib /menu yuboring. Premium va sozlamalar — shaxsiy chatda: https://t.me/{bot}',
         "menu_hint": 'ℹ️ Biror xabarga (rasm, video, PDF, link) javob berib /menu yuboring yoki @bot nomini yozing.',
+        "btn_ref": "🎁 Do'st taklif qilish",
+        "ref_text": "🎁 Do'stlarni taklif qiling — premium oling!\n\nHar {need} ta do'stingiz sizning havolangiz orqali botga kirib, kanalga obuna bo'lsa, sizga 1 kunlik premium beriladi.\n\n🔗 Havolangiz:\n{link}\n\n📊 Joriy: {n}/{need} (jami taklif qilingan: {total})",
+        "ref_joined": "👤 Yangi do'stingiz qo'shildi! {n}/{need}",
+        "ref_bonus": "🎉 Tabriklaymiz! {n} ta do'st taklif qildingiz.\n💎 Sizga 1 kunlik premium berildi. Tugash: {until}",
+        "plimit": "⛔ Bugungi premium limitingiz ({n} ta) tugadi. Ertaga yangilanadi.\n💎 Uzoqroq tarif olsangiz limit oshadi (1 oyda kuniga 30 ta).",
+        "revoked_user": "ℹ️ Admin premium obunangizni bekor qildi.",
         "busy": "⏳ Oldingi vazifangiz hali tugamadi, biroz kuting.",
         "server_busy": "⏳ Hozir bot band (juda ko'p so'rov). 1-2 daqiqadan keyin qayta urinib ko'ring.",
         "exp_msg": "⌛ Premium muddatingiz tugadi.\n\nQayta olasizmi?",
@@ -260,7 +272,7 @@ L = {
             "⬇️ Ссылка → видео (YouTube, Instagram, TikTok)\n🖼 Фото → PDF\n📎 Объединить PDF\n"
             "📊 PDF → PPTX\n📐 Размер фото (например 360x600)\n⭕ Круглое видео\n"
             "🙂 Фото → стикер\n🎞 Видео → GIF\n\n"
-            "🆓 Бесплатно: {limit} действий в день.\n💎 Премиум: без ограничений.\n\n"
+            "🆓 Бесплатно: {limit} действий в день.\n💎 Премиум: 15–30 действий в день.\n🔗 Загрузка видео по ссылке, MP3 и поиск песен — без ограничений для всех.\n\n"
             "Команды: /start /help /premium /profile /lang\n"
             "Если проблема — нажмите «🆘 Связь с админом»."
         ),
@@ -289,14 +301,14 @@ L = {
         "not_file": "Этот тип файла не подходит.",
         "no_speech": "Текст в аудио не найден.",
         "vid_big": "Видео больше 50 МБ, бот не может его отправить.",
-        "limit": "⛔ Бесплатный лимит на сегодня ({n}) исчерпан.\n💎 С премиумом — без ограничений, или попробуйте завтра.",
+        "limit": "⛔ Бесплатный лимит на сегодня ({n}) исчерпан.\n💎 С премиумом — 15–30 действий в день, или попробуйте завтра.",
         "limit_btn": "💎 Получить премиум",
         "profile": "👤 Профиль\n\n🆔 ID: {id}\n👤 Имя: {name}\n💎 Статус: {status}\n📊 Сегодня: {usage}",
         "st_admin": "Админ (без ограничений)",
         "st_premium": "Премиум — до {until}",
         "st_free": "Обычный (бесплатный)",
         "unlimited": "без ограничений",
-        "prem": "💎 Премиум\n\nБез ограничений. В бесплатном режиме — {limit} действий в день.{note}\n\nВыберите тариф 👇",
+        "prem": "💎 Премиум\n\n• 1 день — 15 действий в день\n• 1 неделя — 15 действий в день\n• 1 месяц — 30 действий в день\n• Загрузка по ссылке, MP3, поиск песен — без ограничений\n\nВ бесплатном режиме — {limit} действий в день.{note}\n\nВыберите тариф 👇",
         "prem_note": "\n\n✅ Премиум активен до {until}. При новой покупке срок добавится.",
         "plan_d1": "1 день",
         "plan_w1": "1 неделя",
@@ -359,6 +371,12 @@ L = {
         "circle_limit": "⛔ Кружки — {n} раз в день бесплатно. Попробуйте завтра или возьмите 💎 Premium.",
         "group_hi": '👋 Я бот Uz Mono. В группе: отправьте файл с упоминанием @{bot} или ответьте на файл командой /menu. Премиум и настройки — в личке: https://t.me/{bot}',
         "menu_hint": 'ℹ️ Ответьте на сообщение (фото, видео, PDF, ссылку) командой /menu или упомяните бота.',
+        "btn_ref": "🎁 Пригласить друзей",
+        "ref_text": "🎁 Приглашайте друзей — получайте Premium!\n\nКаждые {need} друзей, которые зайдут в бота по вашей ссылке и подпишутся на канал, дают вам 1 день Premium.\n\n🔗 Ваша ссылка:\n{link}\n\n📊 Сейчас: {n}/{need} (всего приглашено: {total})",
+        "ref_joined": "👤 Присоединился новый друг! {n}/{need}",
+        "ref_bonus": "🎉 Поздравляем! Вы пригласили {n} друзей.\n💎 Вам выдан 1 день Premium. Действует до: {until}",
+        "plimit": "⛔ Дневной лимит Premium ({n}) исчерпан. Обновится завтра.\n💎 С более длинным тарифом лимит выше (1 месяц — 30 в день).",
+        "revoked_user": "ℹ️ Админ отменил вашу Premium-подписку.",
         "busy": "⏳ Предыдущая задача ещё не завершена, подождите.",
         "server_busy": "⏳ Бот сейчас перегружен. Попробуйте через 1–2 минуты.",
         "exp_msg": "⌛ Срок вашего Premium закончился.\n\nПродлить?",
@@ -406,7 +424,7 @@ L = {
             "⬇️ Link → video (YouTube, Instagram, TikTok)\n🖼 Image → PDF\n📎 Merge PDFs\n"
             "📊 PDF → PPTX\n📐 Image size (e.g. 360x600)\n⭕ Round video\n"
             "🙂 Image → sticker\n🎞 Video → GIF\n\n"
-            "🆓 Free: {limit} actions per day.\n💎 Premium: unlimited.\n\n"
+            "🆓 Free: {limit} actions per day.\n💎 Premium: 15–30 actions per day.\n🔗 Downloading videos by link, MP3 and song search — unlimited for everyone.\n\n"
             "Commands: /start /help /premium /profile /lang\n"
             "Having a problem? Press «🆘 Contact admin»."
         ),
@@ -435,14 +453,14 @@ L = {
         "not_file": "Unsupported file type.",
         "no_speech": "No speech found in the audio.",
         "vid_big": "Video is larger than 50 MB, the bot cannot send it.",
-        "limit": "⛔ Today's free limit ({n}) is used up.\n💎 Get Premium for unlimited use, or try again tomorrow.",
+        "limit": "⛔ Today's free limit ({n}) is used up.\n💎 Get Premium for 15–30 actions a day, or try again tomorrow.",
         "limit_btn": "💎 Get Premium",
         "profile": "👤 Profile\n\n🆔 ID: {id}\n👤 Name: {name}\n💎 Status: {status}\n📊 Today: {usage}",
         "st_admin": "Admin (unlimited)",
         "st_premium": "Premium — until {until}",
         "st_free": "Regular (free)",
         "unlimited": "unlimited",
-        "prem": "💎 Premium\n\nUnlimited use. Free mode: {limit} actions per day.{note}\n\nChoose a plan 👇",
+        "prem": "💎 Premium\n\n• 1 day — 15 actions per day\n• 1 week — 15 actions per day\n• 1 month — 30 actions per day\n• Download by link, MP3, song search — unlimited\n\nFree mode: {limit} actions per day.{note}\n\nChoose a plan 👇",
         "prem_note": "\n\n✅ Premium is active until {until}. A new purchase extends it.",
         "plan_d1": "1 day",
         "plan_w1": "1 week",
@@ -505,6 +523,12 @@ L = {
         "circle_limit": "⛔ Round videos: {n} per day for free. Try again tomorrow or get 💎 Premium.",
         "group_hi": "👋 I'm the Uz Mono bot. In a group: send a file mentioning @{bot}, or reply to a file with /menu. Premium and settings are in private chat: https://t.me/{bot}",
         "menu_hint": 'ℹ️ Reply to a message (photo, video, PDF, link) with /menu or mention the bot.',
+        "btn_ref": "🎁 Invite friends",
+        "ref_text": "🎁 Invite friends — get Premium!\n\nEvery {need} friends who join the bot with your link and subscribe to the channel give you 1 day of Premium.\n\n🔗 Your link:\n{link}\n\n📊 Now: {n}/{need} (total invited: {total})",
+        "ref_joined": "👤 A new friend joined! {n}/{need}",
+        "ref_bonus": "🎉 Congratulations! You invited {n} friends.\n💎 You got 1 day of Premium. Valid until: {until}",
+        "plimit": "⛔ Today's Premium limit ({n}) is used up. It resets tomorrow.\n💎 A longer plan gives a higher limit (1 month — 30 per day).",
+        "revoked_user": "ℹ️ The admin cancelled your Premium subscription.",
         "busy": "⏳ Your previous task is still running, please wait.",
         "server_busy": "⏳ The bot is very busy right now. Please try again in a minute or two.",
         "exp_msg": "⌛ Your Premium has expired.\n\nWould you like to renew?",
@@ -537,6 +561,7 @@ ADM_GIVE = "💎 Premium berish"
 ADM_STATS = "📊 Statistika"
 ADM_USERS = "👥 Foydalanuvchilar"
 ADM_CHECK = "🔍 Tekshiruv"
+ADM_REVOKE = "🚫 Premiumni olish"
 ADM_BACK = "🔙 Menyu"
 
 # ---------------------------------------------------------------- baza
@@ -551,6 +576,8 @@ SCHEMA = [
     "status TEXT, created BIGINT)",
     "CREATE TABLE IF NOT EXISTS payments (charge_id TEXT PRIMARY KEY, user_id BIGINT, plan TEXT, "
     "amount INTEGER, created BIGINT)",
+    "CREATE TABLE IF NOT EXISTS referrals (user_id BIGINT PRIMARY KEY, referrer BIGINT, counted INTEGER NOT NULL DEFAULT 0, created BIGINT)",
+    "CREATE TABLE IF NOT EXISTS premium_info (user_id BIGINT PRIMARY KEY, daily INTEGER)",
     "CREATE TABLE IF NOT EXISTS activity (user_id BIGINT, ts BIGINT, kind TEXT, detail TEXT)",
     "CREATE INDEX IF NOT EXISTS activity_user ON activity (user_id, ts)",
     "CREATE TABLE IF NOT EXISTS expiry_notified (user_id BIGINT, until BIGINT, PRIMARY KEY (user_id, until))",
@@ -654,6 +681,35 @@ def fmt_card(c: str) -> str:
     return c
 
 
+def esc(x) -> str:
+    return html.escape(str(x), quote=False)
+
+
+def cid(n) -> str:
+    """Bosilganda nusxa olinadigan ID (Telegram <code> bloki)."""
+    return f"<code>{n}</code>"
+
+
+def ufmt_h(row: dict) -> str:
+    return esc(ufmt(row))
+
+
+_tasks: set = set()
+
+
+def spawn(coro) -> None:
+    """Javobni kutmasdan fonda bajarish (bot tezroq javob berishi uchun)."""
+    task = asyncio.create_task(coro)
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+ucache: dict[int, tuple[float, dict]] = {}  # foydalanuvchi qatori keshi (bazaga kamroq murojaat)
+UCACHE_TTL = 15
+sub_cache: dict[int, float] = {}  # obuna tasdiqlangan vaqt
+SUB_TTL = 600
+
+
 def ufmt(row: dict) -> str:
     return f"{row.get('name') or '—'}" + (f" (@{row['username']})" if row.get("username") else "")
 
@@ -673,11 +729,11 @@ async def admin_ids() -> list[int]:
     return list(ids)
 
 
-async def notify_admins(bot: Bot, text: str, kb=None) -> bool:
+async def notify_admins(bot: Bot, text: str, kb=None, html_mode: bool = False) -> bool:
     ok = False
     for aid in await admin_ids():
         try:
-            await bot.send_message(aid, text, reply_markup=kb)
+            await bot.send_message(aid, text, reply_markup=kb, parse_mode="HTML" if html_mode else None)
             ok = True
         except Exception as e:
             log.warning("Adminga xabar yuborib bo'lmadi (%s): %s", aid, e)
@@ -692,12 +748,33 @@ def status_text(lang: str, user: dict, admin: bool) -> str:
     return t(lang, "st_free")
 
 
+def cap_for_days(days: int) -> int:
+    key = "d1" if days <= 1 else "w1" if days <= 7 else "m1"
+    return PREM_LIMITS[key]
+
+
 async def grant(uid: int, days: int) -> int:
     row = await db.one("SELECT premium_until FROM users WHERE id=?", uid)
-    base = max(row["premium_until"] if row else 0, now())
-    until = base + days * 86400
+    cur = row["premium_until"] if row else 0
+    until = max(cur, now()) + days * 86400
+    cap = cap_for_days(days)
+    if cur > now():  # muddat ustiga qo'shilsa, kattaroq limit saqlanadi
+        old = await db.one("SELECT daily FROM premium_info WHERE user_id=?", uid)
+        cap = max(cap, old["daily"] if old else 0)
     await db.exec("UPDATE users SET premium_until=? WHERE id=?", until, uid)
+    await db.exec(
+        "INSERT INTO premium_info(user_id, daily) VALUES (?,?) "
+        "ON CONFLICT (user_id) DO UPDATE SET daily=excluded.daily",
+        uid, cap,
+    )
+    ucache.pop(uid, None)
     return until
+
+
+async def revoke(uid: int) -> None:
+    await db.exec("UPDATE users SET premium_until=0 WHERE id=?", uid)
+    await db.exec("DELETE FROM premium_info WHERE user_id=?", uid)
+    ucache.pop(uid, None)
 
 
 async def used_today(uid: int) -> int:
@@ -706,23 +783,34 @@ async def used_today(uid: int) -> int:
 
 
 def unlimited(user: dict, admin: bool) -> bool:
-    return admin or user["premium_until"] > now()
+    return admin  # faqat admin cheksiz; premium — kunlik limit bilan
+
+
+async def daily_cap(user: dict, admin: bool) -> int | None:
+    if admin:
+        return None
+    if user["premium_until"] > now():
+        r = await db.one("SELECT daily FROM premium_info WHERE user_id=?", user["id"])
+        return r["daily"] if r else PREM_LIMITS["d1"]
+    return DAILY_LIMIT
 
 
 async def check_limit(m: Message, user: dict, lang: str, admin: bool) -> bool:
-    if unlimited(user, admin):
+    cap = await daily_cap(user, admin)
+    if cap is None:
         return True
-    if await used_today(user["id"]) >= DAILY_LIMIT:
+    if await used_today(user["id"]) >= cap:
+        prem = user["premium_until"] > now()
         kb = InlineKeyboardMarkup(
             inline_keyboard=[[InlineKeyboardButton(text=t(lang, "limit_btn"), callback_data="showprem")]]
         )
-        await m.answer(t(lang, "limit", n=DAILY_LIMIT), reply_markup=kb)
+        await m.answer(t(lang, "plimit" if prem else "limit", n=cap), reply_markup=kb)
         return False
     return True
 
 
 async def consume(user: dict, admin: bool) -> None:
-    if unlimited(user, admin):
+    if admin:
         return
     await db.exec(
         "INSERT INTO daily_use(user_id, day, n) VALUES (?,?,1) "
@@ -750,7 +838,7 @@ def kb_admin() -> ReplyKeyboardMarkup:
         keyboard=[
             [KeyboardButton(text=ADM_GIVE), KeyboardButton(text=ADM_STATS)],
             [KeyboardButton(text=ADM_USERS), KeyboardButton(text=ADM_CHECK)],
-            [KeyboardButton(text=ADM_BACK)],
+            [KeyboardButton(text=ADM_REVOKE), KeyboardButton(text=ADM_BACK)],
         ],
         resize_keyboard=True,
     )
@@ -834,8 +922,17 @@ def new_state(uid: int, mode: str) -> dict:
 
 
 async def run(*args, timeout: int | None = None) -> None:
+    args = [str(a) for a in args]
+    if args and args[0] == "ffmpeg":
+        # kuchsiz CPU da bot javob berishda davom etishi uchun: past ustuvorlik va 1 oqim
+        out = args[-1]
+        core = args[1:-1]
+        if "-i" in core:
+            i = core.index("-i")
+            core = core[:i] + ["-threads", "1"] + core[i:]
+        args = ["nice", "-n", "15", "ffmpeg", "-nostdin"] + core + ["-threads", "1", out]
     proc = await asyncio.create_subprocess_exec(
-        *map(str, args), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
     try:
         _, err = await asyncio.wait_for(proc.communicate(), timeout or RUN_TIMEOUT)
@@ -880,9 +977,19 @@ async def save_incoming(bot: Bot, m: Message, dest: Path, prefix: str = "") -> P
     return path
 
 
-async def send_long(m: Message, text: str) -> None:
-    for i in range(0, len(text), 4000):
-        await m.answer(text[i:i + 4000])
+async def send_long(m: Message, text: str, html_mode: bool = False) -> None:
+    if not html_mode:
+        for i in range(0, len(text), 4000):
+            await m.answer(text[i:i + 4000])
+        return
+    chunk = ""
+    for line in text.split("\n"):
+        if chunk and len(chunk) + len(line) + 1 > 3800:
+            await m.answer(chunk, parse_mode="HTML")
+            chunk = ""
+        chunk += ("\n" if chunk else "") + line[:3000]
+    if chunk:
+        await m.answer(chunk, parse_mode="HTML")
 
 
 URL_RE = re.compile(r"https?://\S+", re.I)
@@ -906,9 +1013,20 @@ def transcribe(path: Path) -> str:
     from faster_whisper import WhisperModel
 
     with _whisper_lock:
+        try:  # bu oqim past ustuvorlikda ishlasin, bot javob berishdan to'xtamasin
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 15)
+        except Exception:
+            pass
         if _whisper is None:
-            _whisper = WhisperModel(os.getenv("WHISPER_MODEL", "small"), device="cpu", compute_type="int8")
-        segments, _ = _whisper.transcribe(str(path), language=os.getenv("WHISPER_LANG") or None, vad_filter=True)
+            _whisper = WhisperModel(
+                os.getenv("WHISPER_MODEL", "base"),
+                device="cpu",
+                compute_type="int8",
+                cpu_threads=int(os.getenv("WHISPER_THREADS", "1")),
+            )
+        segments, _ = _whisper.transcribe(
+            str(path), language=os.getenv("WHISPER_LANG") or None, vad_filter=True, beam_size=1
+        )
         return " ".join(s.text.strip() for s in segments).strip()
 
 
@@ -997,9 +1115,14 @@ def make_sticker(src: Path, out: Path) -> None:
 
 
 async def is_subscribed(bot: Bot, uid: int) -> bool:
+    if time.time() - sub_cache.get(uid, 0) < SUB_TTL:
+        return True
     try:
         mb = await bot.get_chat_member(CHANNEL, uid)
-        return mb.status in ("member", "administrator", "creator")
+        ok = mb.status in ("member", "administrator", "creator")
+        if ok:
+            sub_cache[uid] = time.time()
+        return ok
     except Exception as e:
         # Odatda: bot kanalga admin qilinmagan. Bot to'xtab qolmasligi uchun o'tkazib yuboramiz.
         log.warning("Obunani tekshirib bo'lmadi (%s): botni %s kanaliga ADMIN qiling!", e, CHANNEL)
@@ -1009,7 +1132,12 @@ async def is_subscribed(bot: Bot, uid: int) -> bool:
 async def touch_user(tg) -> tuple[dict, bool]:
     uname = tg.username or ""
     name = tg.full_name
+    hit = ucache.get(tg.id)
+    if hit and time.time() - hit[0] < UCACHE_TTL and hit[1].get("username") == uname and hit[1].get("name") == name:
+        return dict(hit[1]), False
     row = await db.one("SELECT * FROM users WHERE id=?", tg.id)
+    if row is not None:
+        ucache[tg.id] = (time.time(), dict(row))
     if row is None:
         await db.exec(
             "INSERT INTO users(id, username, name, lang, joined, premium_until) VALUES (?,?,?,?,?,0) "
@@ -1017,11 +1145,55 @@ async def touch_user(tg) -> tuple[dict, bool]:
             tg.id, uname, name, None, now(),
         )
         row = await db.one("SELECT * FROM users WHERE id=?", tg.id)
+        ucache[tg.id] = (time.time(), dict(row))
         return row, True
     if (row.get("username") or "") != uname or row.get("name") != name:
         await db.exec("UPDATE users SET username=?, name=? WHERE id=?", uname, name, tg.id)
         row["username"], row["name"] = uname, name
+        ucache[tg.id] = (time.time(), dict(row))
     return row, False
+
+
+async def record_referral(uid: int, code: str) -> None:
+    """Yangi foydalanuvchi qaysi do'stning havolasi orqali kelganini yozadi."""
+    try:
+        ref = int(code)
+        if ref == uid or not await db.one("SELECT id FROM users WHERE id=?", ref):
+            return
+        await db.exec(
+            "INSERT INTO referrals(user_id, referrer, counted, created) VALUES (?,?,0,?) "
+            "ON CONFLICT (user_id) DO NOTHING",
+            uid, ref, now(),
+        )
+    except Exception:
+        log.exception("referal yozilmadi")
+
+
+async def credit_referral(bot: Bot, uid: int) -> None:
+    """Do'st tilni tanlab, kanalga obuna bo'lgach hisoblanadi; REF_NEED tasiga 1 kun premium."""
+    try:
+        r = await db.one("SELECT referrer FROM referrals WHERE user_id=? AND counted=0", uid)
+        if not r:
+            return
+        await db.exec("UPDATE referrals SET counted=1 WHERE user_id=?", uid)
+        ref = r["referrer"]
+        n = (await db.one("SELECT COUNT(*) AS c FROM referrals WHERE referrer=? AND counted=1", ref))["c"]
+        row = await db.one("SELECT lang FROM users WHERE id=?", ref) or {}
+        lg = row.get("lang") or "uz"
+        if n % REF_NEED == 0:
+            until = await grant(ref, 1)
+            text = t(lg, "ref_bonus", n=n, until=fmt_dt(until))
+        else:
+            text = t(lg, "ref_joined", n=n % REF_NEED, need=REF_NEED)
+        await bot.send_message(ref, text)
+    except Exception:
+        log.exception("referal hisoblanmadi")
+
+
+async def ref_text(bot: Bot, uid: int, lang: str) -> str:
+    n = (await db.one("SELECT COUNT(*) AS c FROM referrals WHERE referrer=? AND counted=1", uid))["c"]
+    link = f"https://t.me/{await bot_username(bot)}?start=ref_{uid}"
+    return t(lang, "ref_text", link=link, need=REF_NEED, n=n % REF_NEED, total=n)
 
 
 async def group_wants(m: Message, bot: Bot) -> bool:
@@ -1080,15 +1252,19 @@ class Gate(BaseMiddleware):
 
         user, is_new = await touch_user(tg)
         admin = is_admin_user(tg)
+        if is_new and is_msg and (event.text or "").startswith("/start ref_"):
+            await record_referral(tg.id, event.text.split("ref_", 1)[1].strip())
         if is_new and not admin:
             uname = f" (@{tg.username})" if tg.username else ""
-            await notify_admins(bot, f"🆕 Yangi foydalanuvchi\n👤 {tg.full_name}{uname}\n🆔 {tg.id}")
+            await notify_admins(
+                bot, f"🆕 Yangi foydalanuvchi\n👤 {esc(tg.full_name)}{esc(uname)}\n🆔 {cid(tg.id)}", html_mode=True
+            )
 
         data["user"] = user
         data["lang"] = user["lang"] or "uz"
         data["is_admin"] = admin
         if not admin:
-            await log_activity(event, tg.id)
+            spawn(log_activity(event, tg.id))
 
         # To'lov xabari hech qachon bloklanmasin (obuna/til tekshiruvisiz o'tadi)
         if is_msg and event.successful_payment:
@@ -1122,10 +1298,12 @@ router.callback_query.outer_middleware(Gate())
 
 
 async def send_welcome(m: Message, tg, lang: str, admin: bool) -> None:
+    await credit_referral(m.bot, tg.id)
     uname = f" (@{tg.username})" if tg.username else ""
     await m.answer(
-        t(lang, "welcome", name=tg.full_name, uname=uname, id=tg.id) + t(lang, "hint"),
+        t(lang, "welcome", name=esc(tg.full_name), uname=esc(uname), id=cid(tg.id)) + t(lang, "hint"),
         reply_markup=kb_main(lang, admin),
+        parse_mode="HTML",
     )
 
 
@@ -1158,6 +1336,7 @@ async def set_lang(c: CallbackQuery, bot: Bot, user: dict, is_admin: bool):
         return
     first = not user["lang"]
     await db.exec("UPDATE users SET lang=? WHERE id=?", new, c.from_user.id)
+    ucache.pop(c.from_user.id, None)
     await c.answer()
     try:
         await c.message.delete()
@@ -1177,6 +1356,7 @@ async def check_sub(c: CallbackQuery, bot: Bot, lang: str, is_admin: bool):
     if await is_subscribed(bot, c.from_user.id):
         await c.answer()
         await c.message.answer(t(lang, "sub_thanks"), reply_markup=kb_main(lang, is_admin))
+        await credit_referral(bot, c.from_user.id)
         try:
             await c.message.delete()
         except Exception:
@@ -1188,16 +1368,18 @@ async def check_sub(c: CallbackQuery, bot: Bot, lang: str, is_admin: bool):
 @router.message(Command("profile"))
 @router.message(F.text.in_(TXT["b_profile"]))
 async def profile(m: Message, user: dict, lang: str, is_admin: bool):
-    if unlimited(user, is_admin):
-        usage = t(lang, "unlimited")
-    else:
-        usage = f"{await used_today(user['id'])}/{DAILY_LIMIT}"
+    cap = await daily_cap(user, is_admin)
+    usage = t(lang, "unlimited") if cap is None else f"{await used_today(user['id'])}/{cap}"
     kb = InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text=t(lang, "b_lang"), callback_data="chlang")]]
+        inline_keyboard=[
+            [InlineKeyboardButton(text=t(lang, "btn_ref"), callback_data="ref")],
+            [InlineKeyboardButton(text=t(lang, "b_lang"), callback_data="chlang")],
+        ]
     )
     await m.answer(
-        t(lang, "profile", id=user["id"], name=user["name"], status=status_text(lang, user, is_admin), usage=usage),
+        t(lang, "profile", id=cid(user["id"]), name=esc(user["name"]), status=esc(status_text(lang, user, is_admin)), usage=usage),
         reply_markup=kb,
+        parse_mode="HTML",
     )
 
 
@@ -1290,15 +1472,17 @@ async def paid(m: Message, bot: Bot, user: dict, lang: str):
         await m.answer(t(lang, "order_ok_user", until=fmt_dt(until)))
         await notify_admins(
             bot,
-            f"💳 Avtomatik to'lov qabul qilindi\n👤 {ufmt(user)}\n🆔 {user['id']}\n"
+            f"💳 Avtomatik to'lov qabul qilindi\n👤 {ufmt_h(user)}\n🆔 {cid(user['id'])}\n"
             f"💎 {L['uz']['plan_' + plan]} — {money(sp.total_amount // 100)} so'm\nTugash: {fmt_dt(until)}",
+            html_mode=True,
         )
     except Exception as e:
         log.exception("to'lovni qayta ishlashda xatolik")
         await notify_admins(
             bot,
-            f"⚠️ To'lov o'tdi, lekin premium yoqilmadi! Qo'lda bering.\n🆔 {user['id']}\n"
-            f"Tarif: {plan}, summa: {sp.total_amount // 100}\nTo'lov ID: {sp.telegram_payment_charge_id}\nXato: {e}",
+            f"⚠️ To'lov o'tdi, lekin premium yoqilmadi! Qo'lda bering.\n🆔 {cid(user['id'])}\n"
+            f"Tarif: {plan}, summa: {sp.total_amount // 100}\nTo'lov ID: {cid(esc(sp.telegram_payment_charge_id))}\nXato: {esc(e)}",
+            html_mode=True,
         )
 
 
@@ -1314,7 +1498,7 @@ async def handle_receipt(m: Message, user: dict, lang: str, plan: str) -> None:
         oid, user["id"], plan, amount, "pending", now(),
     )
     caption = (
-        f"🧾 Yangi to'lov cheki\n👤 {ufmt(user)}\n🆔 {user['id']}\n"
+        f"🧾 Yangi to'lov cheki\n👤 {ufmt_h(user)}\n🆔 {cid(user['id'])}\n"
         f"💎 Tarif: {L['uz']['plan_' + plan]} — {money(amount)} so'm\n#{oid}"
     )
     kb = InlineKeyboardMarkup(
@@ -1328,7 +1512,7 @@ async def handle_receipt(m: Message, user: dict, lang: str, plan: str) -> None:
     sent = False
     for aid in ids:
         try:
-            await m.copy_to(aid, caption=caption, reply_markup=kb)
+            await m.copy_to(aid, caption=caption, reply_markup=kb, parse_mode="HTML")
             sent = True
         except Exception as e:
             log.warning("Chekni adminga yuborib bo'lmadi (%s): %s", aid, e)
@@ -1372,7 +1556,9 @@ async def order_approve(c: CallbackQuery, bot: Bot, is_admin: bool):
         await c.message.edit_reply_markup(reply_markup=None)
     except Exception:
         pass
-    await c.message.answer(f"✅ Tasdiqlandi. ID {o['user_id']} uchun premium: {fmt_dt(until)} gacha.")
+    await c.message.answer(
+        f"✅ Tasdiqlandi. ID {cid(o['user_id'])} uchun premium: {fmt_dt(until)} gacha.", parse_mode="HTML"
+    )
     lg = await user_lang(o["user_id"])
     await tell_user(bot, o["user_id"], t(lg, "order_ok_user", until=fmt_dt(until)))
 
@@ -1427,10 +1613,10 @@ async def contact_admin(m: Message, bot: Bot, user: dict, lang: str, is_admin: b
     )
     uname = f" (@{tg.username})" if tg.username else ""
     text = (
-        f"🆘 Foydalanuvchi sizga murojaat qildi!\n\n👤 {tg.full_name}{uname}\n🆔 {tg.id}\n"
-        f"🌐 Til: {lang}\n💎 {status_text('uz', user, False)}{hint}"
+        f"🆘 Foydalanuvchi sizga murojaat qildi!\n\n👤 {esc(tg.full_name)}{esc(uname)}\n🆔 {cid(tg.id)}\n"
+        f"🌐 Til: {lang}\n💎 {esc(status_text('uz', user, False))}{esc(hint)}"
     )
-    if await notify_admins(bot, text, kb):
+    if await notify_admins(bot, text, kb, html_mode=True):
         last_contact[uid] = time.time()
         await m.answer(t(lang, "contact_sent"))
     else:
@@ -1464,6 +1650,90 @@ async def admin_give(m: Message, is_admin: bool):
     await m.answer("Premium berish: foydalanuvchi ID raqamini yozing.\n(ID ni foydalanuvchi botga /start bosganda ko'radi.)")
 
 
+@router.message(F.text == ADM_REVOKE)
+async def admin_revoke(m: Message, is_admin: bool):
+    if not is_admin:
+        return
+    admin_state[m.from_user.id] = {"step": "revoke"}
+    await m.answer("🚫 Premiumni olib tashlash: foydalanuvchi ID raqami yoki @username yozing.")
+
+
+async def find_user(q: str) -> dict | None:
+    q = (q or "").strip()
+    if q.isdigit():
+        return await db.one("SELECT * FROM users WHERE id=?", int(q))
+    return await db.one("SELECT * FROM users WHERE LOWER(username)=?", q.lstrip("@").lower())
+
+
+async def revoke_prompt(target: Message, row: dict) -> None:
+    if row["premium_until"] <= now():
+        await target.answer(f"ℹ️ {ufmt_h(row)} ({cid(row['id'])}) da faol premium yo'q.", parse_mode="HTML")
+        return
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="✅ Ha, olib tashlash", callback_data=f"rvy:{row['id']}"),
+                InlineKeyboardButton(text="❌ Yo'q", callback_data="rvn"),
+            ]
+        ]
+    )
+    await target.answer(
+        f"👤 {ufmt_h(row)}\n🆔 {cid(row['id'])}\n💎 Premium — {fmt_dt(row['premium_until'])} gacha\n\n"
+        "Premiumni hozir olib tashlaymizmi?",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+
+
+async def admin_revoke_lookup(m: Message) -> None:
+    row = await find_user(m.text)
+    if not row:
+        await m.answer("❌ Bunday foydalanuvchi topilmadi. Boshqa ID/username yozing yoki «🔙 Menyu» ni bosing.")
+        return
+    await revoke_prompt(m, row)
+
+
+@router.callback_query(F.data.startswith("rv:"))
+async def admin_rv(c: CallbackQuery, is_admin: bool):
+    if not is_admin:
+        await c.answer("⛔", show_alert=True)
+        return
+    row = await db.one("SELECT * FROM users WHERE id=?", int(c.data.split(":", 1)[1]))
+    await c.answer()
+    if row:
+        await revoke_prompt(c.message, row)
+
+
+@router.callback_query(F.data.startswith("rvy:"))
+async def admin_rvy(c: CallbackQuery, bot: Bot, is_admin: bool):
+    if not is_admin:
+        await c.answer("⛔", show_alert=True)
+        return
+    uid = int(c.data.split(":", 1)[1])
+    row = await db.one("SELECT * FROM users WHERE id=?", uid)
+    try:
+        await c.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+    if not row:
+        await c.answer("Foydalanuvchi topilmadi", show_alert=True)
+        return
+    await revoke(uid)
+    await c.answer("✅")
+    await c.message.answer(f"✅ {ufmt_h(row)} ({cid(uid)}) ning premiumi olib tashlandi.", parse_mode="HTML")
+    await tell_user(bot, uid, t(await user_lang(uid), "revoked_user"))
+    admin_state.pop(c.from_user.id, None)
+
+
+@router.callback_query(F.data == "rvn")
+async def admin_rvn(c: CallbackQuery, is_admin: bool):
+    await c.answer()
+    try:
+        await c.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+
+
 @router.message(F.text == ADM_CHECK)
 async def admin_check(m: Message, is_admin: bool):
     if not is_admin:
@@ -1485,18 +1755,25 @@ async def admin_check_user(m: Message) -> None:
     prem = f"Premium — {fmt_dt(row['premium_until'])} gacha" if row["premium_until"] > now() else "Oddiy"
     orders = await db.all("SELECT plan, status, created FROM orders WHERE user_id=? ORDER BY created DESC LIMIT 3", uid)
     ords = "\n".join(f"   • {o['plan']} — {o['status']} ({fmt_dt(o['created'])})" for o in orders) or "   yo'q"
+    is_prem = row["premium_until"] > now()
+    cap = await daily_cap(row, False)
     head = (
-        f"👤 {ufmt(row)}\n🆔 {uid}\n🌐 Til: {row['lang'] or '—'}\n📅 Qo'shilgan: {fmt_dt(row['joined'])}\n"
-        f"💎 {prem}\n📊 Bugungi amallar: {await used_today(uid)}\n🧾 So'nggi buyurtmalar:\n{ords}\n"
+        f"👤 {ufmt_h(row)}\n🆔 {cid(uid)}\n🌐 Til: {esc(row['lang'] or '—')}\n📅 Qo'shilgan: {fmt_dt(row['joined'])}\n"
+        f"💎 {prem}\n📊 Bugungi amallar: {await used_today(uid)}/{cap}\n🧾 So'nggi buyurtmalar:\n{ords}\n"
     )
     acts = await db.all("SELECT ts, kind, detail FROM activity WHERE user_id=? ORDER BY ts DESC LIMIT 25", uid)
     if acts:
-        lines = [f"{fmt_dt(a['ts'])} {a['kind']} {a['detail']}".rstrip() for a in reversed(acts)]
+        lines = [esc(f"{fmt_dt(a['ts'])} {a['kind']} {a['detail']}".rstrip()) for a in reversed(acts)]
         body = "\n📝 So'nggi harakatlar:\n" + "\n".join(lines)
     else:
         body = "\n📝 Yozuvlar yo'q (tarix bot yangilangandan keyin yozila boshlaydi)."
-    await send_long(m, head + body)
-    await m.answer("Yana ID/username yozishingiz yoki «🔙 Menyu» ni bosishingiz mumkin.")
+    await send_long(m, head + body, html_mode=True)
+    kb = None
+    if is_prem:
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text="🚫 Premiumni olib tashlash", callback_data=f"rv:{uid}")]]
+        )
+    await m.answer("Yana ID/username yozishingiz yoki «🔙 Menyu» ni bosishingiz mumkin.", reply_markup=kb)
 
 
 @router.message(F.text == ADM_STATS)
@@ -1519,9 +1796,9 @@ async def admin_users(m: Message, is_admin: bool):
         await m.answer("Hali foydalanuvchi yo'q.")
         return
     lines = [
-        f"{'💎' if r['premium_until'] > now() else '▫️'} {r['id']} — {ufmt(r)}" for r in rows
+        f"{'💎' if r['premium_until'] > now() else '▫️'} {cid(r['id'])} — {ufmt_h(r)}" for r in rows
     ]
-    await m.answer("👥 So'nggi 20 foydalanuvchi:\n\n" + "\n".join(lines))
+    await m.answer("👥 So'nggi 20 foydalanuvchi (ID ni bossangiz nusxa olinadi):\n\n" + "\n".join(lines), parse_mode="HTML")
 
 
 async def admin_got_id(m: Message) -> None:
@@ -1546,8 +1823,9 @@ async def admin_got_id(m: Message) -> None:
         ]
     )
     await m.answer(
-        f"👤 {ufmt(row)}\n🆔 {row['id']}\n💎 Hozirgi holat: {status}\n\nShu foydalanuvchiga premium berasizmi?",
+        f"👤 {ufmt_h(row)}\n🆔 {cid(row['id'])}\n💎 Hozirgi holat: {status}\n\nShu foydalanuvchiga premium berasizmi?",
         reply_markup=kb,
+        parse_mode="HTML",
     )
 
 
@@ -1558,7 +1836,9 @@ async def _show_admin_plans(c: CallbackQuery, uid: int) -> None:
         return
     await c.answer()
     await c.message.answer(
-        f"💎 {ufmt(row)} (ID {uid})\nPremium muddatini tanlang:", reply_markup=admin_plans_kb(uid)
+        f"💎 {ufmt_h(row)} (ID {cid(uid)})\nPremium muddatini tanlang:",
+        reply_markup=admin_plans_kb(uid),
+        parse_mode="HTML",
     )
 
 
@@ -1632,7 +1912,9 @@ async def admin_grant(c: CallbackQuery, bot: Bot, is_admin: bool):
     until = await grant(uid, PLANS[plan][0])
     await c.answer("✅")
     await c.message.answer(
-        f"✅ {ufmt(row)} (ID {uid}) ga {ADM_PLAN_LABEL[plan]} premium berildi.\nTugash: {fmt_dt(until)}"
+        f"✅ {ufmt_h(row)} (ID {cid(uid)}) ga {ADM_PLAN_LABEL[plan]} premium berildi "
+        f"(kuniga {cap_for_days(PLANS[plan][0])} ta amal).\nTugash: {fmt_dt(until)}",
+        parse_mode="HTML",
     )
     await tell_user(bot, uid, t(await user_lang(uid), "granted_user", until=fmt_dt(until)))
     admin_state.pop(c.from_user.id, None)
@@ -2346,10 +2628,12 @@ async def on_action(c: CallbackQuery, bot: Bot, user: dict, lang: str, is_admin:
             await target.answer(t(lang, "got_n", n=1, done=t(lang, "b_done")), reply_markup=collect_kb(lang))
         return
 
-    free = act in FREE_ACTS or act in LIMITED  # alohida hisoblanadi yoki cheksiz
-    if not free and not await check_limit(target, user, lang, is_admin):
+    prem_active = user["premium_until"] > now()
+    special = act in LIMITED and not prem_active and not is_admin  # GIF/dumaloq: bepul foydalanuvchiga alohida limit
+    free = act in FREE_ACTS or (act in LIMITED and is_admin)  # cheksiz
+    if not free and not special and not await check_limit(target, user, lang, is_admin):
         return
-    if act in LIMITED and not await special_allowed(target, act, user, lang, is_admin):
+    if special and not await special_allowed(target, act, user, lang, is_admin):
         return
 
     busy_users.add(uid)
@@ -2377,7 +2661,7 @@ async def on_action(c: CallbackQuery, bot: Bot, user: dict, lang: str, is_admin:
                         src = await fetch(bot, item, job)
                         ok = await do_convert(act, src, job, target, lang)
         if ok:
-            if act in LIMITED:
+            if special:
                 await consume_special(act, user, is_admin)
             elif not free:
                 await consume(user, is_admin)
@@ -2412,6 +2696,20 @@ async def on_cancel(c: CallbackQuery, lang: str, is_admin: bool):
     except Exception:
         pass
     await c.message.answer(t(lang, "cancelled"), reply_markup=kb_main(lang, is_admin))
+
+
+@router.message(Command("invite"))
+async def invite_cmd(m: Message, bot: Bot, lang: str):
+    if m.chat.type != "private":
+        await m.answer(t(lang, "group_hi", bot=await bot_username(bot)))
+        return
+    await m.answer(await ref_text(bot, m.from_user.id, lang))
+
+
+@router.callback_query(F.data == "ref")
+async def on_ref(c: CallbackQuery, bot: Bot, lang: str):
+    await c.answer()
+    await c.message.answer(await ref_text(bot, c.from_user.id, lang))
 
 
 @router.callback_query(F.data == "chlang")
@@ -2490,6 +2788,9 @@ async def on_text(m: Message, bot: Bot, user: dict, lang: str, is_admin: bool):
         return
     if is_admin and ast and ast.get("step") == "check":
         await admin_check_user(m)
+        return
+    if is_admin and ast and ast.get("step") == "revoke":
+        await admin_revoke_lookup(m)
         return
     if private and uid in pending_receipt:
         await m.answer(t(lang, "send_receipt"))
@@ -2623,10 +2924,10 @@ async def reminder_loop(bot: Bot) -> None:
                 )
                 text = (
                     f"⏰ Eslatma: tasdiqlanmagan to'lov bor ({mins} daqiqa)\n"
-                    f"👤 {ufmt(u)}\n🆔 {o['user_id']}\n"
+                    f"👤 {ufmt_h(u)}\n🆔 {cid(o['user_id'])}\n"
                     f"💎 {L['uz']['plan_' + o['plan']]} — {money(o['amount'])} so'm\n#{o['id']}"
                 )
-                if await notify_admins(bot, text, kb):
+                if await notify_admins(bot, text, kb, html_mode=True):
                     last_reminded[o["id"]] = time.time()
         except asyncio.CancelledError:
             raise
@@ -2694,7 +2995,7 @@ async def janitor_loop() -> None:
 async def set_commands(bot: Bot) -> None:
     names = {
         "uz": [("start", "Botni ishga tushirish"), ("help", "Yordam"), ("premium", "Premium"),
-               ("profile", "Profil"), ("menu", "Javob berilgan xabar uchun tugmalar"), ("lang", "Tilni o'zgartirish")],
+               ("profile", "Profil"), ("menu", "Javob berilgan xabar uchun tugmalar"), ("invite", "Do'st taklif qilish"), ("lang", "Tilni o'zgartirish")],
         "ru": [("start", "Запустить бота"), ("help", "Помощь"), ("premium", "Премиум"),
                ("profile", "Профиль"), ("lang", "Сменить язык")],
         "en": [("start", "Start the bot"), ("help", "Help"), ("premium", "Premium"),

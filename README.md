@@ -100,3 +100,14 @@ Admin panelda 🔍 Tekshiruv → ID yoki @username yozing. Bot profil, premium h
 - Bot hamma xabarni ko'rishi uchun (ixtiyoriy): BotFather → /setprivacy → Disable, yoki botni guruhda admin qiling. Har xabarga javob berishini xohlasangiz `GROUP_AUTO=1` qo'ying (tavsiya etilmaydi).
 - To'lov/premium faqat shaxsiy chatda.
 - Kanal: botni kanalga admin qiling — har bir yangi postga bot avtomatik reaksiya (👍❤🔥🎉🤩👏😍💯🏆⚡ dan tasodifiy) qo'yadi. Telegram botga bitta postga faqat 1 ta reaksiya qo'yishga ruxsat beradi.
+
+## Referal (do'st taklif qilish)
+Profil → 🎁 Do'st taklif qilish (yoki /invite) shaxsiy havola beradi. Har `REF_NEED` (10) ta do'st shu havola orqali kirib, til tanlab, kanalga obuna bo'lsa, taklif qilgan odamga 1 kun premium beriladi (har 10 tasiga qayta). O'zini taklif qilish va mavjud foydalanuvchilar hisoblanmaydi.
+
+## Premium limitlari, bekor qilish, ID nusxalash
+
+- Premium kunlik limiti: 1 kunlik — 15, 1 haftalik — 15, 1 oylik — 30 ta amal (`PREM_LIMIT_D1`, `PREM_LIMIT_W1`, `PREM_LIMIT_M1`). Muddat ustiga qo'shilsa, kattaroq limit saqlanadi. Eski premium egalari uchun 15.
+- Link orqali yuklash, MP3 va qo'shiq izlash hamma uchun cheksiz; admin cheksiz.
+- Admin panel → «🚫 Premiumni olish» (yoki 🔍 Tekshiruv natijasidagi tugma): ID/@username → tasdiqlash → premium bekor, foydalanuvchiga xabar boradi.
+- Botdagi barcha ID lar `<code>` shaklida — bir marta bossangiz nusxa olinadi.
+- Tezlik: foydalanuvchi va obuna keshi, fonda log, ffmpeg/whisper past ustuvorlik (`HEAVY_LIMIT=1`, `WHISPER_THREADS=1`, `WHISPER_MODEL=base`).
